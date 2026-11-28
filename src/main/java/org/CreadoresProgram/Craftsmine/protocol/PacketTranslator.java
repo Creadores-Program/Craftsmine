@@ -248,7 +248,7 @@ public final class PacketTranslator {
                 return LegacyContentMapper.translateEntityEventOutbound(payload, target, spawnInfo);
             }
             case 0x1d -> {
-                return translateMobEffectOutboundResult(payload, target);
+                return translateMobEffectOutboundResult(payload, target, state);
             }
             case 0x29 -> {
                 return translateSetEntityLinkOutbound(payload, target);
@@ -1502,7 +1502,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         // MySoft PacketPool no define tabla para el protocolo 90: getPacketIdByMagic() resuelve
         // hacia abajo hasta PacketsIds81 (MOB_EFFECT_PACKET = 0x19) aunque la serializacion de
         // campos ya es VarInt/UnsignedVarLong (umbral >= 90, MobEffectPacket.php:54-87). Usar la
@@ -1534,6 +1534,22 @@ public final class PacketTranslator {
         // isBefore92() delimita la version del cliente; isBefore90() mas abajo solo la serializacion.
         if (effectId <= 0 || (dst.isBefore92() && effectId > 23) || effectId > 24) {
             return OutboundResult.drop(false);
+        }
+
+        // 0.14.x (41-70): el cliente legacy se identifica a si mismo como entidad 0. El StartGame
+        // p70 escribe eid=0 (VeoZax AnyVersionManager.php:92) y Nukkit-Retro tambien pone
+        // entityUniqueId=0/entityRuntimeId=0 para isBefore0160 (Player.java:4636-4638), por lo que
+        // toda referencia al jugador receptor debe viajar con eid 0: VeoZax remapea el eid propio
+        // a 0 en MobEffect p70 (AnyVersionManager.php:328-338: "($realEid === $player->getId()) ? 0
+        // : $realEid") y Nukkit-Retro hace lo mismo en cada paquete auto-referenciado (Player.java
+        // 4434-4435 "legacy协议StartGamePacket中entityRuntimeId=0，需要匹配", sendAttributes:1598,
+        // setHealth:4253, setAttribute:4328). Sin este remapeo el cliente 0.14 recibia el eid real
+        // del servidor v113, no lo reconocia como su propia entidad e ignoraba aplicar, actualizar
+        // y quitar efectos. En 0.15.x+ (80-112) el StartGame entrega el entityRuntimeId real (rama
+        // isBefore90 de translateStartGameOutbound), ahi el cliente adopta su eid real y el remapeo
+        // NO debe aplicarse: queda limitado a < 80.
+        if (dst.isBefore80() && state != null && state.getPlayerEntityId() == eid) {
+            eid = 0L;
         }
 
         LegacyStream out = LegacyStream.writer(24);
@@ -2464,7 +2480,7 @@ public final class PacketTranslator {
         return "Jugador";
     }
 
-    private static String decodeJwtSegment(String b64) {
+    private static String decodeJwtSegments(String b64) {
         try {
             byte[] raw = java.util.Base64.getUrlDecoder().decode(b64);
             return new String(raw, StandardCharsets.UTF_8);
