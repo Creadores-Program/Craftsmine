@@ -127,13 +127,26 @@ public final class PacketTranslator {
         if (rawPacket == null || rawPacket.length == 0) {
             return InboundResult.drop();
         }
-        int legacyId = rawPacket[0] & 0xFF;
+        // 0.14.x (41-70): el cliente antepone el byte de wrapper 0x8e a CADA sub-paquete dentro del
+        // BatchPacket 0x92 (el mismo byte que usa como cabecera de frame RakNet). Nukkit-Retro lo
+        // consume en Network.processBatch con "is014orLater = (buf[0] & 0xff) == 0x8e && buf.length >= 2"
+        // -> dataOffset=2, packetId=buf[1] (Network.java:218-227) y VeoZax lee el pid en pktBuf[1] con el
+        // stream arrancando en offset 2 (Legacy014BatchDecoder.php:84-86). Sin consumirlo, el pid se leia
+        // como 0x8e (no mapeado en PacketIdMapper.initV014, tabla 0x8f..0xcb) y TODO el inbound post-login
+        // del cliente 0.14 se descartaba: el servidor nunca veia el MovePlayerPacket (0x9d) y el jugador
+        // quedaba congelado para el servidor. 0x8e no es un pid valido 0.14, por lo que la deteccion es
+        // inequivoca y los sub-paquetes sin wrapper (VeoZax RakLibInterface.php:186-188) siguen funcionando.
+        int pidOffset = 1;
+        if (source.isBefore80() && (rawPacket[0] & 0xFF) == 0x8e && rawPacket.length >= 2) {
+            pidOffset = 2;
+        }
+        int legacyId = rawPacket[pidOffset - 1] & 0xFF;
         int v113Id = PacketIdMapper.toV113(source, legacyId);
         if (v113Id == PacketIdMapper.UNMAPPED) {
             return InboundResult.drop();
         }
 
-        byte[] payload = java.util.Arrays.copyOfRange(rawPacket, 1, rawPacket.length);
+        byte[] payload = java.util.Arrays.copyOfRange(rawPacket, pidOffset, rawPacket.length);
 
         // En 0.15.x (< 90), los comandos "/" y "./" se envian en TextPacket tipo CHAT -> CommandStepPacket_v113 (0x4f)
         if ((v113Id & 0xFF) == 0x09 && source.isBefore90()) {

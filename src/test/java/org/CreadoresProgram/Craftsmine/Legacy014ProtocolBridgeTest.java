@@ -275,6 +275,115 @@ class Legacy014ProtocolBridgeTest {
     }
 
     @Test
+    void testInbound014MovePlayerWithInternalWrapper0x8e() {
+        // El cliente 0.14 real antepone el byte de wrapper 0x8e a CADA sub-paquete dentro del
+        // BatchPacket 0x92 (Nukkit-Retro Network.java:218-227: pid=buf[1], dataOffset=2;
+        // VeoZax Legacy014BatchDecoder.php:84-86). Formato MovePlayer 0.14:
+        // [eid longBE][x/y/z floatBE][yaw/headYaw/pitch floatBE][mode byte][onGround byte]
+        LegacyStream mv = LegacyStream.writer(48);
+        mv.writeByte(0x8e); // wrapper interno del sub-paquete 0.14
+        mv.writeByte(0x9D); // MovePlayerPacket 0.14 (PacketsIds70::MOVE_PLAYER_PACKET)
+        mv.writeLongBE(42L);
+        mv.writeFloatBE(10.5f);
+        mv.writeFloatBE(64.25f);
+        mv.writeFloatBE(-3.5f);
+        mv.writeFloatBE(90f);   // yaw
+        mv.writeFloatBE(135f);  // headYaw
+        mv.writeFloatBE(-15f);  // pitch
+        mv.writeByte(0);        // MODE_NORMAL
+        mv.writeBoolean(true);  // onGround
+        PacketTranslator.InboundResult res = PacketTranslator.translateInbound(mv.toByteArray(), LegacyProtocol.PROTOCOL_70);
+        assertFalse(res.suppress());
+        byte[] canonical = res.canonicalPacket();
+        assertNotNull(canonical);
+        assertEquals(ProtocolInfo_v113.MOVE_PLAYER_PACKET & 0xFF, canonical[0] & 0xFF);
+        LegacyStream r = LegacyStream.reader(canonical, 1, canonical.length - 1);
+        assertEquals(42L, r.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113));
+        assertArrayEquals(new float[]{10.5f, 64.25f, -3.5f}, r.readVector3(LegacyProtocol.PROTOCOL_113), 0.0001f);
+        assertEquals(-15f, r.readFloatLE(), 0.0001f); // v113 ordena pitch, yaw, headYaw
+        assertEquals(90f, r.readFloatLE(), 0.0001f);
+        assertEquals(135f, r.readFloatLE(), 0.0001f);
+        assertEquals(0, r.readByte());                 // MODE_NORMAL
+        assertTrue(r.readBoolean());                   // onGround
+        assertEquals(0L, r.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113)); // ridingEid sintetico
+        assertTrue(r.eof());                           // mode != 2 -> sin teleportCause/Item
+
+        // 0.14 MODE_ROTATION (2) -> v113 MODE_PITCH (3) con wrapper interno (protocolo 45)
+        LegacyStream rot = LegacyStream.writer(48);
+        rot.writeByte(0x8e);
+        rot.writeByte(0x9D);
+        rot.writeLongBE(42L);
+        rot.writeFloatBE(10.5f);
+        rot.writeFloatBE(64.25f);
+        rot.writeFloatBE(-3.5f);
+        rot.writeFloatBE(90f);
+        rot.writeFloatBE(135f);
+        rot.writeFloatBE(-15f);
+        rot.writeByte(2);       // MODE_ROTATION 0.14
+        rot.writeBoolean(false);
+        PacketTranslator.InboundResult rotRes = PacketTranslator.translateInbound(rot.toByteArray(), LegacyProtocol.PROTOCOL_45);
+        assertFalse(rotRes.suppress());
+        assertEquals(ProtocolInfo_v113.MOVE_PLAYER_PACKET & 0xFF, rotRes.canonicalPacket()[0] & 0xFF);
+        LegacyStream rotRead = LegacyStream.reader(rotRes.canonicalPacket(), 1, rotRes.canonicalPacket().length - 1);
+        rotRead.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        rotRead.readVector3(LegacyProtocol.PROTOCOL_113);
+        rotRead.readFloatLE(); rotRead.readFloatLE(); rotRead.readFloatLE();
+        assertEquals(3, rotRead.readByte()); // v113 MODE_PITCH
+        assertFalse(rotRead.readBoolean());
+        assertEquals(0L, rotRead.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113));
+
+        // Sin wrapper interno (formato que tambien usa RakLibInterface de VeoZax, pid en byte 0)
+        // debe seguir funcionando: compatibilidad con ambas variantes de cliente.
+        LegacyStream plain = LegacyStream.writer(48);
+        plain.writeByte(0x9D);
+        plain.writeLongBE(42L);
+        plain.writeFloatBE(1f);
+        plain.writeFloatBE(2f);
+        plain.writeFloatBE(3f);
+        plain.writeFloatBE(0f);
+        plain.writeFloatBE(0f);
+        plain.writeFloatBE(0f);
+        plain.writeByte(0);
+        plain.writeBoolean(false);
+        PacketTranslator.InboundResult plainRes = PacketTranslator.translateInbound(plain.toByteArray(), LegacyProtocol.PROTOCOL_60);
+        assertFalse(plainRes.suppress());
+        assertEquals(ProtocolInfo_v113.MOVE_PLAYER_PACKET & 0xFF, plainRes.canonicalPacket()[0] & 0xFF);
+
+        // Un sub-paquete [0x8e] aislado (1 byte) no debe desencajar el offset
+        PacketTranslator.InboundResult lone = PacketTranslator.translateInbound(new byte[]{(byte) 0x8e}, LegacyProtocol.PROTOCOL_70);
+        assertTrue(lone.suppress());
+
+        // End-to-end: batch 0x92 real del cliente 0.14 (intBE framing + zlib) con dos sub-paquetes
+        // con wrapper interno: MovePlayer (0x9d) + RequestChunkRadius (0xc8), ambos deben traducirse.
+        try {
+            LegacyStream radiusSub = LegacyStream.writer(16);
+            radiusSub.writeByte(0x8e);
+            radiusSub.writeByte(0xC8); // RequestChunkRadiusPacket 0.14
+            radiusSub.writeIntBE(8);
+            java.util.List<byte[]> rawSubs = new ArrayList<>(2);
+            rawSubs.add(mv.toByteArray());
+            rawSubs.add(radiusSub.toByteArray());
+            byte[] raw = BatchCodec.packSubPackets(rawSubs, true);
+            byte[] compressed = BatchCodec.deflateZlib(raw, 7);
+            LegacyStream batchBody = LegacyStream.writer(compressed.length + 8);
+            batchBody.writeByte(0x92);
+            batchBody.writeIntBE(compressed.length);
+            batchBody.writeBytes(compressed);
+            List<byte[]> unpacked = BatchCodec.decodeRakNetBatchBody(
+                    batchBody.toByteArray(), 6, LegacyProtocol.PROTOCOL_70, 4 * 1024 * 1024);
+            assertEquals(2, unpacked.size());
+            PacketTranslator.InboundResult mvRes = PacketTranslator.translateInbound(unpacked.get(0), LegacyProtocol.PROTOCOL_70);
+            assertFalse(mvRes.suppress());
+            assertEquals(ProtocolInfo_v113.MOVE_PLAYER_PACKET & 0xFF, mvRes.canonicalPacket()[0] & 0xFF);
+            PacketTranslator.InboundResult radRes = PacketTranslator.translateInbound(unpacked.get(1), LegacyProtocol.PROTOCOL_70);
+            assertFalse(radRes.suppress());
+            assertEquals(ProtocolInfo_v113.REQUEST_CHUNK_RADIUS_PACKET & 0xFF, radRes.canonicalPacket()[0] & 0xFF);
+        } catch (Exception e) {
+            fail("Batch 0.14 con wrapper interno fallo: " + e.getMessage());
+        }
+    }
+
+    @Test
     void testInbound014VariantsTextRemoveBlockUseItemPlayerInput() {
         // TextPopup (tipo 3 con 2 strings) y Tip (tipo 4 -> v113 TYPE_TIP=5)
         LegacyStream txtIn = LegacyStream.writer(32);
