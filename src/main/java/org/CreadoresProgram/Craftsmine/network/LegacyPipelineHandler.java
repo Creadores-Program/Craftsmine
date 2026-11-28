@@ -2,6 +2,7 @@ package org.CreadoresProgram.Craftsmine.network;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelDuplexHandler;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
@@ -32,6 +33,9 @@ import java.util.List;
 public final class LegacyPipelineHandler extends ChannelDuplexHandler {
 
     public static final String HANDLER_NAME = "craftsmine-bridge";
+
+    /** PID del PlayStatusPacket en 0.14.x (protocolos 41-70, familia V0_14; PacketIdMapper.initV014). */
+    public static final int PLAY_STATUS_PID_014 = 0x90;
 
     private final SessionProtocolRegistry registry;
     private final CraftsmineConfig config;
@@ -372,6 +376,51 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 return;
             }
 
+            // 0.14.x (41-70): el cliente ignora un PlayStatusPacket (0x90) agrupado dentro de un
+            // 0x92 (BatchPacket) comprimido y se queda atascado en "Localizando servidor", pero
+            // crashea si el resto del lote (chunks y demas) viaja sin comprimir. El 0x90 sale
+            // primero y crudo como frame RakNet propio (0x8e + sub-paquete) y el resto se envia
+            // inmediatamente despues en su 0x92 comprimido normal. No afecta a 80-112.
+            if (targetProto.isBefore80() && legacySubs.size() > 1) {
+                int playStatusIdx = indexOfPlayStatus014(legacySubs);
+                if (playStatusIdx >= 0) {
+                    boolean needsWrapper = targetProto.getProtocol() >= 45; // wrapper 0x8e desde 0.14.0 (45)
+                    byte[] playStatus = legacySubs.get(playStatusIdx);
+                    List<byte[]> restSubs = restWithoutPlayStatus(legacySubs, playStatusIdx);
+
+                    // Frame 1: PlayStatusPacket (0x90) directo, sin 0x92 ni zlib
+                    ByteBuf playStatusBuf = ctx.alloc().buffer((needsWrapper ? 1 : 0) + playStatus.length);
+                    if (needsWrapper) {
+                        playStatusBuf.writeByte(0x8e);
+                    }
+                    playStatusBuf.writeBytes(playStatus);
+
+                    // Frame 2: resto del lote comprimido en 0x92 (BatchPacket)
+                    byte[] restBody = BatchCodec.encodeRakNetBatchBody(
+                            targetProto, restSubs, config.getCompressionLevel()
+                    );
+                    ByteBuf restBuf = ctx.alloc().buffer((needsWrapper ? 1 : 0) + restBody.length);
+                    if (needsWrapper) {
+                        restBuf.writeByte(0x8e);
+                    }
+                    restBuf.writeBytes(restBody);
+
+                    // El promise original tambien refleja el fallo del frame del 0x90
+                    ChannelPromise playStatusPromise = ctx.newPromise();
+                    playStatusPromise.addListener((ChannelFutureListener) future -> {
+                        if (!future.isSuccess()) {
+                            promise.tryFailure(future.cause());
+                        }
+                    });
+
+                    metrics.recordOutboundTranslated(System.nanoTime() - startNanos);
+                    ReferenceCountUtil.release(buf);
+                    ctx.write(playStatusBuf, playStatusPromise);
+                    ctx.write(restBuf, promise);
+                    return;
+                }
+            }
+
             byte[] legacyBatchBody = BatchCodec.encodeRakNetBatchBody(
                     targetProto, legacySubs, config.getCompressionLevel()
             );
@@ -459,6 +508,38 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             buf.writeBytes(body);
             bridgeCtx.fireChannelRead(new RakMessage(buf));
         });
+    }
+
+    /**
+     * Localiza el primer PlayStatusPacket (0x90) de un lote saliente 0.14.x (< 80).
+     *
+     * @return indice del primer 0x90 en la lista, o -1 si el lote no contiene ninguno.
+     */
+    public static int indexOfPlayStatus014(List<byte[]> subPackets) {
+        for (int i = 0; i < subPackets.size(); i++) {
+            byte[] pk = subPackets.get(i);
+            if (pk != null && pk.length > 0 && (pk[0] & 0xFF) == PLAY_STATUS_PID_014) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Resto de sub-paquetes tras extraer el PlayStatusPacket (0x90) para enviarlo por separado.
+     * No clona el lote cuando el 0x90 va primero (subList es una vista de solo lectura).
+     */
+    public static List<byte[]> restWithoutPlayStatus(List<byte[]> subPackets, int playStatusIdx) {
+        if (playStatusIdx == 0) {
+            return subPackets.subList(1, subPackets.size());
+        }
+        List<byte[]> rest = new ArrayList<>(subPackets.size() - 1);
+        for (int i = 0; i < subPackets.size(); i++) {
+            if (i != playStatusIdx) {
+                rest.add(subPackets.get(i));
+            }
+        }
+        return rest;
     }
 
     private static String hexPreview(byte[] data, int maxLen) {
