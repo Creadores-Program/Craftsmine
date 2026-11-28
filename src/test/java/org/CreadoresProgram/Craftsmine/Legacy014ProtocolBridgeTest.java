@@ -275,6 +275,90 @@ class Legacy014ProtocolBridgeTest {
     }
 
     @Test
+    void testOutbound014MobEffectSelfEntityIdMapsToZero() {
+        // Bug 41-70: el cliente 0.14.x se identifica a si mismo como entidad 0. Referencias:
+        // - VeoZax AnyVersionManager.php:92 (StartGame p70 con eid=0) y :328-338 (MobEffect p70:
+        //   "$pk->eid = ($realEid === $player->getId()) ? 0 : $realEid").
+        // - Nukkit-Retro Player.java:4636-4638 (StartGame isBefore0160: entityUniqueId=0,
+        //   entityRuntimeId=0) y 4434-4435/1598/4253/4328 (eid propio = 0 en paquetes legacy).
+        // El puente reenviaba el eid real del servidor v113 y el cliente 0.14 ignoraba
+        // aplicar/actualizar/quitar efectos sobre si mismo (pociones, /effect, beacones).
+        LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, 70);
+        state.setPlayerEntityId(77L);
+
+        // 1) ADD sobre el propio jugador -> pid 0xa5 y eid 0 (VeoZax/Nukkit-Retro)
+        for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_41, LegacyProtocol.PROTOCOL_45,
+                LegacyProtocol.PROTOCOL_60, LegacyProtocol.PROTOCOL_70}) {
+            PacketTranslator.OutboundResult self = PacketTranslator.translateOutbound(
+                    mobEffectV113(77L, 1, 1, 0, true, 400), dst, true, null, state);
+            assertFalse(self.suppress(), "ADD propio debe pasar en " + dst);
+            assertEquals(0xa5, self.legacyPacket()[0] & 0xFF, "MOB_EFFECT p70 = 0xa5 (PacketsIds70.php:60)");
+            LegacyStream r = LegacyStream.reader(self.legacyPacket(), 1, self.legacyPacket().length - 1);
+            assertEquals(0L, r.readLongBE(), "eid propio -> 0 en " + dst);
+            assertEquals(1, r.readByte());      // EVENT_ADD
+            assertEquals(1, r.readByte());      // effectId Speed (ids 1-23 identicos en 0.14)
+            assertEquals(0, r.readByte());      // amplifier
+            assertTrue(r.readBoolean());        // particles
+            assertEquals(400, r.readIntBE());   // duration ticks (IntBE, pack "N")
+        }
+
+        // 2) MODIFY (2) y REMOVE (3) sobre el propio jugador tambien viajan con eid 0
+        for (int eventId : new int[]{2, 3}) {
+            PacketTranslator.OutboundResult ev = PacketTranslator.translateOutbound(
+                    mobEffectV113(77L, eventId, 19, 1, false, 0), LegacyProtocol.PROTOCOL_45, true, null, state);
+            assertFalse(ev.suppress());
+            assertEquals(0xa5, ev.legacyPacket()[0] & 0xFF);
+            LegacyStream er = LegacyStream.reader(ev.legacyPacket(), 1, ev.legacyPacket().length - 1);
+            assertEquals(0L, er.readLongBE(), "eid propio -> 0 en eventId=" + eventId);
+            assertEquals(eventId, er.readByte());
+            assertEquals(19, er.readByte());    // POISON
+        }
+
+        // 3) Efecto sobre OTRA entidad (zombie eid 99) -> eid real conservado
+        PacketTranslator.OutboundResult other = PacketTranslator.translateOutbound(
+                mobEffectV113(99L, 1, 1, 0, true, 400), LegacyProtocol.PROTOCOL_60, true, null, state);
+        assertFalse(other.suppress());
+        assertEquals(0xa5, other.legacyPacket()[0] & 0xFF);
+        LegacyStream or = LegacyStream.reader(other.legacyPacket(), 1, other.legacyPacket().length - 1);
+        assertEquals(99L, or.readLongBE());
+
+        // 4) Sin estado de sesion (state=null, StartGame no visto): sin remapeo, comportamiento previo
+        PacketTranslator.OutboundResult noState = PacketTranslator.translateOutbound(
+                mobEffectV113(77L, 1, 1, 0, true, 400), LegacyProtocol.PROTOCOL_70, true, null, null);
+        assertFalse(noState.suppress());
+        LegacyStream nr0 = LegacyStream.reader(noState.legacyPacket(), 1, noState.legacyPacket().length - 1);
+        assertEquals(77L, nr0.readLongBE());
+
+        // 5) Sin regresion 80-112: con el mismo estado (eid 77 = propio), el eid NO se remapea
+        //    en 0.15.x+ porque su StartGame entrega el entityRuntimeId real
+        //    (translateStartGameOutbound rama isBefore90, PacketTranslator.java:1057).
+        for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_84, LegacyProtocol.PROTOCOL_90,
+                LegacyProtocol.PROTOCOL_110}) {
+            PacketTranslator.OutboundResult noRemap = PacketTranslator.translateOutbound(
+                    mobEffectV113(77L, 1, 1, 0, true, 400), dst, true, null, state);
+            assertFalse(noRemap.suppress());
+            LegacyStream nr = LegacyStream.reader(noRemap.legacyPacket(), 1, noRemap.legacyPacket().length - 1);
+            long outEid = dst.isBefore90() ? nr.readLongBE() : nr.readEntityRuntimeId(dst);
+            assertEquals(77L, outEid, "eid no debe remapearse en " + dst);
+        }
+    }
+
+    private static byte[] mobEffectV113(long eid, int eventId, int effectId, int amplifier, boolean particles, int duration) {
+        // MobEffect v113 real (Nukkit-MOT MobEffectPacket.java:44-51, protocolo 113 < v1_20_70):
+        // pid + eid UVarLong (putEntityRuntimeId -> putUnsignedVarLong) + eventId byte +
+        // effectId/amplifier VarInt + particles bool + duration VarInt
+        LegacyStream effectV113 = LegacyStream.writer(24);
+        effectV113.writeByte(ProtocolInfo_v113.MOB_EFFECT_PACKET & 0xFF);
+        effectV113.writeUnsignedVarLong(eid);
+        effectV113.writeByte(eventId);
+        effectV113.writeVarInt(effectId);
+        effectV113.writeVarInt(amplifier);
+        effectV113.writeBoolean(particles);
+        effectV113.writeVarInt(duration);
+        return effectV113.toByteArray();
+    }
+
+    @Test
     void testInbound014MovePlayerWithInternalWrapper0x8e() {
         // El cliente 0.14 real antepone el byte de wrapper 0x8e a CADA sub-paquete dentro del
         // BatchPacket 0x92 (Nukkit-Retro Network.java:218-227: pid=buf[1], dataOffset=2;
