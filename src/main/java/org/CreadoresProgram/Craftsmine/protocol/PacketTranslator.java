@@ -2480,7 +2480,7 @@ public final class PacketTranslator {
         return "Jugador";
     }
 
-    private static String decodeJwtSegments(String b64) {
+    private static String decodeJwtSegment(String b64) {
         try {
             byte[] raw = java.util.Base64.getUrlDecoder().decode(b64);
             return new String(raw, StandardCharsets.UTF_8);
