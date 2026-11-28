@@ -9,6 +9,7 @@ import cn.nukkit.network.protocol.TextPacket;
 import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 import java.util.Base64;
 import io.netty.channel.ChannelId;
+import org.CreadoresProgram.Craftsmine.network.LegacyPipelineHandler;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -76,6 +78,54 @@ class Legacy014ProtocolBridgeTest {
         List<byte[]> decoded = BatchCodec.decodeRakNetBatchBody(batchedBody, 6, LegacyProtocol.PROTOCOL_41, 4 * 1024 * 1024);
         assertEquals(1, decoded.size());
         assertArrayEquals(largeSub, decoded.get(0));
+    }
+
+    @Test
+    void testOutboundPlayStatus014SplitKeepsRestBatchedIn092() throws Exception {
+        // Lote tipico post-login de Nukkit-MOT: PlayStatus(LOGIN_SUCCESS) + Text + paquete grande
+        byte[] playStatus = new byte[]{(byte) 0x90, 0x00, 0x00, 0x00, 0x00}; // 0x90 + int status
+        byte[] text = new byte[]{(byte) 0x93, 0x04, 'h', 'o', 'l', 'a'};
+        byte[] big = new byte[300];
+        big[0] = (byte) 0x95; // StartGame simulado >= 256B
+
+        List<byte[]> legacySubs = new ArrayList<>(List.of(playStatus, text, big));
+
+        // Deteccion del 0x90 agrupado (va primero) y resto sin clonar el lote (vista subList)
+        int idx = LegacyPipelineHandler.indexOfPlayStatus014(legacySubs);
+        assertEquals(0, idx);
+        List<byte[]> rest = LegacyPipelineHandler.restWithoutPlayStatus(legacySubs, idx);
+        assertEquals(2, rest.size());
+        assertSame(text, rest.get(0));
+        assertSame(big, rest.get(1));
+
+        // 0x90 en posicion intermedia: el resto conserva el orden sin el extraido
+        List<byte[]> midOrder = List.of(text, playStatus, big);
+        assertEquals(1, LegacyPipelineHandler.indexOfPlayStatus014(midOrder));
+        List<byte[]> restMid = LegacyPipelineHandler.restWithoutPlayStatus(midOrder, 1);
+        assertEquals(2, restMid.size());
+        assertSame(text, restMid.get(0));
+        assertSame(big, restMid.get(1));
+
+        // Lote sin 0x90: no hay division
+        assertEquals(-1, LegacyPipelineHandler.indexOfPlayStatus014(List.of(text, big)));
+
+        // Frame 1: el 0x90 suelto sigue viajando directo (sin 0x92, sin zlib)
+        byte[] playStatusBody = BatchCodec.encodeRakNetBatchBody(LegacyProtocol.PROTOCOL_70, List.of(playStatus), 6);
+        assertArrayEquals(playStatus, playStatusBody);
+
+        // Frame 2: el resto viaja comprimido en 0x92 sin perder ni duplicar paquetes
+        byte[] restBody = BatchCodec.encodeRakNetBatchBody(LegacyProtocol.PROTOCOL_70, rest, 6);
+        assertEquals(0x92, restBody[0] & 0xFF);
+        List<byte[]> decoded = BatchCodec.decodeRakNetBatchBody(restBody, 6, LegacyProtocol.PROTOCOL_70, 4 * 1024 * 1024);
+        assertEquals(2, decoded.size());
+        assertArrayEquals(text, decoded.get(0));
+        assertArrayEquals(big, decoded.get(1));
+        for (byte[] sub : decoded) {
+            assertNotEquals(0x90, sub[0] & 0xFF, "el 0x90 extraido no debe duplicarse en el 0x92");
+        }
+
+        // El 0x90 suelto tambien viaja directo en 41-44 (sin wrapper 0x8e, handler lo antepone desde 45)
+        assertArrayEquals(playStatus, BatchCodec.encodeRakNetBatchBody(LegacyProtocol.PROTOCOL_41, List.of(playStatus), 6));
     }
 
     @Test
