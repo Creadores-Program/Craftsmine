@@ -166,6 +166,12 @@ public final class PacketTranslator {
             return translateMovePlayerInbound014Result(payload, state);
         }
 
+        // En 0.14.x (< 80), PlayerActionPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit en P113),
+        // aceptar payloads de 28/22 bytes o cortos sin EOF y mapear actionId hacia v113.
+        if ((v113Id & 0xFF) == 0x24 && source.isBefore80()) {
+            return translatePlayerActionInbound014Result(payload, state);
+        }
+
         byte[] translatedPayload = switch (v113Id & 0xFF) {
             case 0x09 -> translateTextInbound(payload, source);
             case 0x13 -> translateMovePlayerInbound(payload, source);
@@ -307,7 +313,7 @@ public final class PacketTranslator {
             case 0x1e -> translateUpdateAttributesOutbound(payload, target);
             case 0x1f -> translateMobEquipmentOutbound(payload, target);
             case 0x20 -> translateMobArmorOutbound(payload, target);
-            case 0x24 -> translatePlayerActionOutbound(payload, target);
+            case 0x24 -> translatePlayerActionOutbound(payload, target, state);
             case 0x26 -> translateHurtArmorOutbound(payload, target);
             case 0x27 -> translateSetEntityDataOutbound(payload, target, state);
             case 0x28 -> translateSetEntityMotionOutbound(payload, target);
@@ -634,6 +640,70 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static InboundResult translatePlayerActionInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 12) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int rawAction = readIntBE(payload, 8);
+        int action = rawAction == 13 ? 14 : rawAction; // 0.14 ACTION_DIMENSION_CHANGE (13) -> v113 ACK (14)
+
+        int x;
+        int y;
+        int z;
+        int face;
+        if (payload.length >= 28) {
+            x = readIntBE(payload, 12);
+            y = readIntBE(payload, 16);
+            z = readIntBE(payload, 20);
+            face = readIntBE(payload, 24);
+        } else if (payload.length == 22) {
+            x = readIntBE(payload, 12);
+            y = payload[16] & 0xFF;
+            z = readIntBE(payload, 17);
+            face = (byte) payload[21];
+        } else {
+            x = payload.length >= 16 ? readIntBE(payload, 12) : 0;
+            y = payload.length >= 20 ? readIntBE(payload, 16) : (payload.length >= 17 ? (payload[16] & 0xFF) : 0);
+            z = payload.length >= 24 ? readIntBE(payload, 20) : 0;
+            face = payload.length >= 25 ? (byte) payload[24] : 0;
+        }
+
+        int zigAction = (action << 1) ^ (action >> 31);
+        int zigX = (x << 1) ^ (x >> 31);
+        int zigZ = (z << 1) ^ (z >> 31);
+        int zigFace = (face << 1) ^ (face >> 31);
+
+        int totalLen = 1
+                + unsignedVarLongSize(eid)
+                + unsignedVarIntSize(zigAction)
+                + unsignedVarIntSize(zigX)
+                + unsignedVarIntSize(y)
+                + unsignedVarIntSize(zigZ)
+                + unsignedVarIntSize(zigFace);
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.PLAYER_ACTION_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        p = writeUnsignedVarIntTo(out, p, zigAction);
+        p = writeUnsignedVarIntTo(out, p, zigX);
+        p = writeUnsignedVarIntTo(out, p, y);
+        p = writeUnsignedVarIntTo(out, p, zigZ);
+        writeUnsignedVarIntTo(out, p, zigFace);
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translatePlayerActionInbound(byte[] payload, LegacyProtocol src) {
         if (!src.isBefore90() && !src.isBefore92()) {
             return payload;
@@ -652,7 +722,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translatePlayerActionOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translatePlayerActionOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         // Espejo exacto del inbound: < 90 usa Long + IntBE x5 (Nukkit-Retro PlayerActionPacket.java:49-56;
         // MySoft PlayerActionPacket.php:107-109,115-118); 90..91 usan VarLong/VarInt con Y como byte
         // (MySoft NetworkBinaryStream.php:1120-1128, umbral PROTOCOL_92 para Y UnsignedVarInt);
@@ -662,12 +732,27 @@ public final class PacketTranslator {
             return payload;
         }
         LegacyStream in = LegacyStream.reader(payload);
-        LegacyStream out = LegacyStream.writer(32);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         int action = in.readVarInt();
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
         int face = in.readVarInt();
 
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            int wireAction = action == 14 ? 13 : action;
+            byte[] out = new byte[28];
+            writeLongBE(out, 0, wireEid);
+            writeIntBE(out, 8, wireAction);
+            writeIntBE(out, 12, bp[0]);
+            writeIntBE(out, 16, bp[1]);
+            writeIntBE(out, 20, bp[2]);
+            writeIntBE(out, 24, face);
+            return out;
+        }
+
+        LegacyStream out = LegacyStream.writer(32);
         out.writeEntityRuntimeId(dst, eid);
         if (dst.isBefore90()) {
             out.writeIntBE(action);
@@ -1524,6 +1609,49 @@ public final class PacketTranslator {
         buf[off + 1] = (byte) (v >>> 8);
         buf[off + 2] = (byte) (v >>> 16);
         buf[off + 3] = (byte) (v >>> 24);
+    }
+
+    private static void writeIntBE(byte[] buf, int off, int v) {
+        buf[off] = (byte) (v >>> 24);
+        buf[off + 1] = (byte) (v >>> 16);
+        buf[off + 2] = (byte) (v >>> 8);
+        buf[off + 3] = (byte) v;
+    }
+
+    private static int unsignedVarLongSize(long v) {
+        int len = 1;
+        while ((v & ~0x7FL) != 0L) {
+            len++;
+            v >>>= 7;
+        }
+        return len;
+    }
+
+    private static int unsignedVarIntSize(int v) {
+        int len = 1;
+        while ((v & ~0x7F) != 0) {
+            len++;
+            v >>>= 7;
+        }
+        return len;
+    }
+
+    private static int writeUnsignedVarLongTo(byte[] buf, int off, long v) {
+        while ((v & ~0x7FL) != 0L) {
+            buf[off++] = (byte) ((v & 0x7FL) | 0x80L);
+            v >>>= 7;
+        }
+        buf[off++] = (byte) (v & 0x7FL);
+        return off;
+    }
+
+    private static int writeUnsignedVarIntTo(byte[] buf, int off, int v) {
+        while ((v & ~0x7F) != 0) {
+            buf[off++] = (byte) ((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        buf[off++] = (byte) (v & 0x7F);
+        return off;
     }
 
     private static byte[] translateUpdateBlockOutbound(byte[] payload, LegacyProtocol dst) {
