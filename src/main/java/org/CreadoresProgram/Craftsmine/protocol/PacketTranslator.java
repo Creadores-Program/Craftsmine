@@ -161,6 +161,11 @@ public final class PacketTranslator {
             return InboundResult.forward(buildPre90RespawnActionPacket(state));
         }
 
+        // En 0.14.x (< 80), MovePlayerPacket debe alinear eid con StartGamePacket y evitar VarLong > 32-bit o payloads cortos en P113
+        if ((v113Id & 0xFF) == 0x13 && source.isBefore80()) {
+            return translateMovePlayerInbound014Result(payload, state);
+        }
+
         byte[] translatedPayload = switch (v113Id & 0xFF) {
             case 0x09 -> translateTextInbound(payload, source);
             case 0x13 -> translateMovePlayerInbound(payload, source);
@@ -294,7 +299,7 @@ public final class PacketTranslator {
             // 0x0e (RemoveEntity) y 0x11 (TakeItemEntity) se manejan en el switch superior
             // con traduccion completa (pid + payload) via OutboundResult
             case 0x12 -> translateMoveEntityOutbound(payload, target);
-            case 0x13 -> translateMovePlayerOutbound(payload, target);
+            case 0x13 -> translateMovePlayerOutbound(payload, target, state);
             case 0x16 -> translateUpdateBlockOutbound(payload, target);
             case 0x17 -> translateAddPaintingOutbound(payload, target);
             case 0x18 -> translateExplodeOutbound(payload, target);
@@ -480,6 +485,62 @@ public final class PacketTranslator {
             default -> out.writeString(LegacyProtocol.PROTOCOL_113, in.readString(src));
         }
         return out.toByteArray();
+    }
+
+    private static InboundResult translateMovePlayerInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 32) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int rawMode = payload.length >= 33 ? (payload[32] & 0xFF) : 0;
+        int mode = switch (rawMode) {
+            case 0 -> 0; // MODE_NORMAL
+            case 1 -> 1; // MODE_RESET
+            case 2 -> 3; // 0.14 MODE_ROTATION (2) -> v113 MODE_PITCH (3)
+            default -> 0; // nunca emitir MODE_TELEPORT (2) sin teleportCause/teleportItem
+        };
+        boolean onGround = payload.length >= 34 && payload[33] != 0;
+
+        int eidLen = 1;
+        long tmp = eid;
+        while ((tmp & ~0x7FL) != 0L) {
+            eidLen++;
+            tmp >>>= 7;
+        }
+
+        byte[] out = new byte[28 + eidLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOVE_PLAYER_PACKET;
+        tmp = eid;
+        while ((tmp & ~0x7FL) != 0L) {
+            out[p++] = (byte) ((tmp & 0x7FL) | 0x80L);
+            tmp >>>= 7;
+        }
+        out[p++] = (byte) (tmp & 0x7FL);
+
+        // x, y, z (BE -> LE)
+        writeIntLE(out, p, readIntBE(payload, 8));
+        writeIntLE(out, p + 4, readIntBE(payload, 12));
+        writeIntLE(out, p + 8, readIntBE(payload, 16));
+        // v113 ordena pitch, yaw, headYaw (0.14 ordena yaw[20], headYaw[24], pitch[28])
+        writeIntLE(out, p + 12, readIntBE(payload, 28));
+        writeIntLE(out, p + 16, readIntBE(payload, 20));
+        writeIntLE(out, p + 20, readIntBE(payload, 24));
+        p += 24;
+        out[p++] = (byte) mode;
+        out[p++] = (byte) (onGround ? 1 : 0);
+        out[p] = 0; // ridingEid = 0
+        return InboundResult.forward(out);
     }
 
     private static byte[] translateMovePlayerInbound(byte[] payload, LegacyProtocol src) {
@@ -1355,7 +1416,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMovePlayerOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMovePlayerOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         float[] pos = in.readVector3(LegacyProtocol.PROTOCOL_113);
@@ -1372,6 +1433,31 @@ public final class PacketTranslator {
             teleportItem = in.readIntLE();
         }
 
+        if (dst.isBefore80()) {
+            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
+            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT). Para el jugador local, MovePlayerPacket (0x9d)
+            // debe usar ese mismo eid y MODE_RESET (1) al corregir/teletransportar posicion.
+            boolean isLocalPlayer = state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId();
+            long wireEid = isLocalPlayer ? ((eid >>> 1) ^ -(eid & 1L)) : eid;
+            int wireMode = switch (mode) {
+                case 0 -> isLocalPlayer ? 1 : 0;
+                case 1, 2 -> 1; // MODE_RESET (1) / v113 MODE_TELEPORT (2) -> 0.14 MODE_RESET (1)
+                case 3 -> 2;    // v113 MODE_PITCH (3) -> 0.14 MODE_ROTATION (2)
+                default -> 0;
+            };
+            byte[] out = new byte[34];
+            writeLongBE(out, 0, wireEid);
+            writeFloatBE(out, 8, pos[0]);
+            writeFloatBE(out, 12, pos[1]);
+            writeFloatBE(out, 16, pos[2]);
+            writeFloatBE(out, 20, yaw);
+            writeFloatBE(out, 24, headYaw);
+            writeFloatBE(out, 28, pitch);
+            out[32] = (byte) wireMode;
+            out[33] = (byte) (onGround ? 1 : 0);
+            return out;
+        }
+
         LegacyStream out = LegacyStream.writer(56);
         out.writeEntityRuntimeId(dst, eid);
         out.writeVector3(dst, pos[0], pos[1], pos[2]);
@@ -1384,12 +1470,7 @@ public final class PacketTranslator {
             out.writeFloatLE(yaw);
             out.writeFloatLE(headYaw);
         }
-        int wireMode = dst.isBefore80() ? switch (mode) {
-            case 2 -> 1; // TELEPORT -> MODE_RESET (0.14.x)
-            case 3 -> 2; // PITCH -> MODE_ROTATION (0.14.x)
-            default -> mode;
-        } : mode;
-        out.writeByte(wireMode);
+        out.writeByte(mode);
         out.writeBoolean(onGround);
         if (!dst.isBefore110()) {
             out.writeEntityRuntimeId(dst, ridingEid);
@@ -1399,6 +1480,50 @@ public final class PacketTranslator {
             }
         }
         return out.toByteArray();
+    }
+
+    private static long readLongBE(byte[] buf, int off) {
+        return ((long) (buf[off] & 0xFF) << 56)
+                | ((long) (buf[off + 1] & 0xFF) << 48)
+                | ((long) (buf[off + 2] & 0xFF) << 40)
+                | ((long) (buf[off + 3] & 0xFF) << 32)
+                | ((long) (buf[off + 4] & 0xFF) << 24)
+                | ((long) (buf[off + 5] & 0xFF) << 16)
+                | ((long) (buf[off + 6] & 0xFF) << 8)
+                | (long) (buf[off + 7] & 0xFF);
+    }
+
+    private static int readIntBE(byte[] buf, int off) {
+        return ((buf[off] & 0xFF) << 24)
+                | ((buf[off + 1] & 0xFF) << 16)
+                | ((buf[off + 2] & 0xFF) << 8)
+                | (buf[off + 3] & 0xFF);
+    }
+
+    private static void writeLongBE(byte[] buf, int off, long v) {
+        buf[off] = (byte) (v >>> 56);
+        buf[off + 1] = (byte) (v >>> 48);
+        buf[off + 2] = (byte) (v >>> 40);
+        buf[off + 3] = (byte) (v >>> 32);
+        buf[off + 4] = (byte) (v >>> 24);
+        buf[off + 5] = (byte) (v >>> 16);
+        buf[off + 6] = (byte) (v >>> 8);
+        buf[off + 7] = (byte) v;
+    }
+
+    private static void writeFloatBE(byte[] buf, int off, float f) {
+        int v = Float.floatToRawIntBits(f);
+        buf[off] = (byte) (v >>> 24);
+        buf[off + 1] = (byte) (v >>> 16);
+        buf[off + 2] = (byte) (v >>> 8);
+        buf[off + 3] = (byte) v;
+    }
+
+    private static void writeIntLE(byte[] buf, int off, int v) {
+        buf[off] = (byte) v;
+        buf[off + 1] = (byte) (v >>> 8);
+        buf[off + 2] = (byte) (v >>> 16);
+        buf[off + 3] = (byte) (v >>> 24);
     }
 
     private static byte[] translateUpdateBlockOutbound(byte[] payload, LegacyProtocol dst) {
