@@ -172,6 +172,12 @@ public final class PacketTranslator {
             return translatePlayerActionInbound014Result(payload, state);
         }
 
+        // En 0.14.x (< 80), MobArmorEquipmentPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y decodificar los 4 slots (incluyendo formato corto de 16/17B y formato completo con daño/NBT) sin EOF.
+        if ((v113Id & 0xFF) == 0x20 && source.isBefore80()) {
+            return translateMobArmorInbound014Result(payload, state);
+        }
+
         byte[] translatedPayload = switch (v113Id & 0xFF) {
             case 0x09 -> translateTextInbound(payload, source);
             case 0x13 -> translateMovePlayerInbound(payload, source);
@@ -312,7 +318,7 @@ public final class PacketTranslator {
             case 0x1b -> translateBlockEventOutbound(payload, target);
             case 0x1e -> translateUpdateAttributesOutbound(payload, target);
             case 0x1f -> translateMobEquipmentOutbound(payload, target);
-            case 0x20 -> translateMobArmorOutbound(payload, target);
+            case 0x20 -> translateMobArmorOutbound(payload, target, state);
             case 0x24 -> translatePlayerActionOutbound(payload, target, state);
             case 0x26 -> translateHurtArmorOutbound(payload, target);
             case 0x27 -> translateSetEntityDataOutbound(payload, target, state);
@@ -828,6 +834,112 @@ public final class PacketTranslator {
         out.writeByte(hotbarSlot);
         out.writeByte(windowId);
         return out.toByteArray();
+    }
+
+    private static InboundResult translateMobArmorInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 8) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int[] slotIds = new int[4];
+        int[] slotCounts = new int[4];
+        int[] slotMetas = new int[4];
+        int[] nbtOffs = new int[4];
+        int[] nbtLens = new int[4];
+
+        int len = payload.length;
+        int off = 8;
+        // Con eid (8B) + 1 item completo (minimo 7B) + 3 vacios (6B), un payload estandar con armadura mide >= 21B.
+        // Payloads de 16..20B (17B con ID 0xA8 o cortos de 4 shorts) solo pueden contener 4 slots de 2 bytes cada uno.
+        boolean compactShortsOnly = len < 21;
+        for (int i = 0; i < 4; i++) {
+            if (off + 2 > len) {
+                break;
+            }
+            int id = (short) (((payload[off] & 0xFF) << 8) | (payload[off + 1] & 0xFF));
+            off += 2;
+            if (id <= 0) {
+                continue;
+            }
+            if (compactShortsOnly || off + 5 > len) {
+                slotIds[i] = id;
+                slotCounts[i] = 1;
+                slotMetas[i] = 0;
+                if (!compactShortsOnly) {
+                    off = len;
+                    break;
+                }
+                continue;
+            }
+            int count = payload[off++] & 0xFF;
+            int meta = (short) (((payload[off] & 0xFF) << 8) | (payload[off + 1] & 0xFF));
+            off += 2;
+            int nbtLen = (payload[off] & 0xFF) | ((payload[off + 1] & 0xFF) << 8);
+            off += 2;
+
+            slotIds[i] = id;
+            slotCounts[i] = count == 0 ? 1 : count;
+            slotMetas[i] = meta;
+            if (nbtLen > 0) {
+                if (nbtLen < 32767 && nbtLen <= len - off) {
+                    nbtOffs[i] = off;
+                    nbtLens[i] = nbtLen;
+                    off += nbtLen;
+                } else {
+                    off = len;
+                }
+            }
+        }
+
+        int totalLen = 1 + unsignedVarLongSize(eid);
+        for (int i = 0; i < 4; i++) {
+            if (slotIds[i] <= 0) {
+                totalLen += 1;
+            } else {
+                int zigId = (slotIds[i] << 1) ^ (slotIds[i] >> 31);
+                int encodedMeta = slotMetas[i] < 0 ? 0x7FFF : (slotMetas[i] & 0x7FFF);
+                int aux = (encodedMeta << 8) | (slotCounts[i] & 0xFF);
+                int zigAux = (aux << 1) ^ (aux >> 31);
+                totalLen += unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLens[i];
+            }
+        }
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        for (int i = 0; i < 4; i++) {
+            if (slotIds[i] <= 0) {
+                out[p++] = 0;
+            } else {
+                int zigId = (slotIds[i] << 1) ^ (slotIds[i] >> 31);
+                int encodedMeta = slotMetas[i] < 0 ? 0x7FFF : (slotMetas[i] & 0x7FFF);
+                int aux = (encodedMeta << 8) | (slotCounts[i] & 0xFF);
+                int zigAux = (aux << 1) ^ (aux >> 31);
+                p = writeUnsignedVarIntTo(out, p, zigId);
+                p = writeUnsignedVarIntTo(out, p, zigAux);
+                int nbtLen = nbtLens[i];
+                out[p++] = (byte) (nbtLen & 0xFF);
+                out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
+                if (nbtLen > 0) {
+                    System.arraycopy(payload, nbtOffs[i], out, p, nbtLen);
+                    p += nbtLen;
+                }
+                out[p++] = 0; // canPlaceOn count
+                out[p++] = 0; // canDestroy count
+            }
+        }
+        return InboundResult.forward(out);
     }
 
     private static byte[] translateMobArmorInbound(byte[] payload, LegacyProtocol src) {
@@ -1906,15 +2018,78 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMobArmorOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMobArmorOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
+        long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            LegacyStream.LegacySlot s0 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s1 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s2 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s3 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            int totalLen = 8
+                    + legacy014SlotSize(s0)
+                    + legacy014SlotSize(s1)
+                    + legacy014SlotSize(s2)
+                    + legacy014SlotSize(s3);
+            byte[] out = new byte[totalLen];
+            writeLongBE(out, 0, wireEid);
+            int p = 8;
+            p = writeLegacy014SlotTo(out, p, s0);
+            p = writeLegacy014SlotTo(out, p, s1);
+            p = writeLegacy014SlotTo(out, p, s2);
+            writeLegacy014SlotTo(out, p, s3);
+            return out;
+        }
         LegacyStream out = LegacyStream.writer(64);
-        out.writeEntityRuntimeId(dst, in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113));
+        out.writeEntityRuntimeId(dst, eid);
         for (int i = 0; i < 4; i++) {
             LegacyStream.LegacySlot armor = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
             out.writeSlot(dst, armor);
         }
         return out.toByteArray();
+    }
+
+    private static int legacy014SlotSize(LegacyStream.LegacySlot slot) {
+        if (slot == null || slot.id() <= 0) {
+            return 2;
+        }
+        byte[] nbt = slot.nbt();
+        return 7 + (nbt != null ? nbt.length : 0);
+    }
+
+    private static int writeLegacy014SlotTo(byte[] buf, int off, LegacyStream.LegacySlot slot) {
+        if (slot == null || slot.id() <= 0) {
+            buf[off++] = 0;
+            buf[off++] = 0;
+            return off;
+        }
+        int id = slot.id();
+        buf[off++] = (byte) (id >>> 8);
+        buf[off++] = (byte) id;
+        buf[off++] = (byte) (slot.count() & 0xFF);
+        int meta = slot.meta() < 0 ? 0 : slot.meta();
+        buf[off++] = (byte) (meta >>> 8);
+        buf[off++] = (byte) meta;
+        byte[] nbt = slot.nbt();
+        int nbtLen = nbt != null ? nbt.length : 0;
+        buf[off++] = (byte) (nbtLen & 0xFF);
+        buf[off++] = (byte) ((nbtLen >>> 8) & 0xFF);
+        if (nbtLen > 0) {
+            System.arraycopy(nbt, 0, buf, off, nbtLen);
+            off += nbtLen;
+        }
+        return off;
     }
 
     private static byte[] translateHurtArmorOutbound(byte[] payload, LegacyProtocol dst) {
