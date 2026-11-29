@@ -178,6 +178,18 @@ public final class PacketTranslator {
             return translateMobArmorInbound014Result(payload, state);
         }
 
+        // En 0.14.x (< 80), MobEquipmentPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y decodificar payloads de 18B (con item/windowId/nbt) y variantes cortas sin EOF.
+        if ((v113Id & 0xFF) == 0x1f && source.isBefore80()) {
+            return translateMobEquipmentInbound014Result(payload, state);
+        }
+
+        // En 0.14.x (< 80), AnimatePacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y aceptar payloads estandar (9B) y extendidos (12..15B) sin EOF.
+        if ((v113Id & 0xFF) == 0x2c && source.isBefore80()) {
+            return translateAnimateInbound014Result(payload, state);
+        }
+
         byte[] translatedPayload = switch (v113Id & 0xFF) {
             case 0x09 -> translateTextInbound(payload, source);
             case 0x13 -> translateMovePlayerInbound(payload, source);
@@ -317,7 +329,7 @@ public final class PacketTranslator {
             case 0x18 -> translateExplodeOutbound(payload, target);
             case 0x1b -> translateBlockEventOutbound(payload, target);
             case 0x1e -> translateUpdateAttributesOutbound(payload, target);
-            case 0x1f -> translateMobEquipmentOutbound(payload, target);
+            case 0x1f -> translateMobEquipmentOutbound(payload, target, state);
             case 0x20 -> translateMobArmorOutbound(payload, target, state);
             case 0x24 -> translatePlayerActionOutbound(payload, target, state);
             case 0x26 -> translateHurtArmorOutbound(payload, target);
@@ -325,7 +337,7 @@ public final class PacketTranslator {
             case 0x28 -> translateSetEntityMotionOutbound(payload, target);
             case 0x2a -> translateSetHealthOutbound(payload, target);
             case 0x2b -> translateSetSpawnPositionOutbound(payload, target);
-            case 0x2c -> translateAnimateOutbound(payload, target);
+            case 0x2c -> translateAnimateOutbound(payload, target, state);
             case 0x2d -> translateRespawnOutbound(payload, target);
             case 0x30 -> translateContainerOpenOutbound(payload, target);
             case 0x31 -> translateContainerCloseOutbound(payload, target);
@@ -785,6 +797,72 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static long normalize014InboundEid(long eid, LegacySessionState state) {
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                return playerId;
+            }
+            return eid;
+        }
+        if (eid < 0L || eid > 0xFFFFFFFFL) {
+            return eid & 0xFFFFFFFFL;
+        }
+        return eid;
+    }
+
+    private static InboundResult translateAnimateInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 9) {
+            return InboundResult.drop();
+        }
+        int action;
+        long eid;
+        int rowOff;
+        if (payload.length >= 12
+                && payload[0] == 0
+                && payload[1] == 0
+                && payload[2] == 0
+                && (payload[3] & 0xFF) != 0
+                && (payload[3] & 0xFF) <= 130) {
+            action = payload[3] & 0xFF;
+            eid = readLongBE(payload, 4);
+            rowOff = 12;
+        } else {
+            action = payload[0] & 0xFF;
+            eid = readLongBE(payload, 1);
+            rowOff = 9;
+        }
+        eid = normalize014InboundEid(eid, state);
+
+        int zigAction = (action << 1) ^ (action >> 31);
+        boolean hasRowingTime = (action == 128 || action == 129);
+        int totalLen = 1
+                + unsignedVarIntSize(zigAction)
+                + unsignedVarLongSize(eid)
+                + (hasRowingTime ? 4 : 0);
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.ANIMATE_PACKET;
+        p = writeUnsignedVarIntTo(out, p, zigAction);
+        p = writeUnsignedVarLongTo(out, p, eid);
+        if (hasRowingTime) {
+            if (payload.length >= rowOff + 4) {
+                out[p++] = payload[rowOff + 3];
+                out[p++] = payload[rowOff + 2];
+                out[p++] = payload[rowOff + 1];
+                out[p] = payload[rowOff];
+            } else {
+                out[p++] = 0;
+                out[p++] = 0;
+                out[p++] = 0;
+                out[p] = 0;
+            }
+        }
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translateAnimateInbound(byte[] payload, LegacyProtocol src) {
         if (!src.isBefore90()) {
             return payload;
@@ -817,6 +895,121 @@ public final class PacketTranslator {
         out.writeByte(type);
         out.writeSlot(LegacyProtocol.PROTOCOL_113, item);
         return out.toByteArray();
+    }
+
+    private static InboundResult translateMobEquipmentInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 10) {
+            return InboundResult.drop();
+        }
+        long eid = normalize014InboundEid(readLongBE(payload, 0), state);
+        int len = payload.length;
+        int id = (short) (((payload[8] & 0xFF) << 8) | (payload[9] & 0xFF));
+        int count = 0;
+        int meta = 0;
+        int nbtOff = 0;
+        int nbtLen = 0;
+        int invSlot = 0;
+        int hotbarSlot = 0;
+        int windowId = 0;
+
+        if (id <= 0) {
+            id = 0;
+            if (len >= 17
+                    && payload[10] == 0
+                    && payload[11] == 0
+                    && payload[12] == 0
+                    && payload[13] == 0
+                    && payload[14] == 0) {
+                invSlot = payload[15] & 0xFF;
+                hotbarSlot = payload[16] & 0xFF;
+                windowId = len >= 18 ? (payload[17] & 0xFF) : 0;
+            } else if (len >= 12) {
+                invSlot = payload[10] & 0xFF;
+                hotbarSlot = payload[11] & 0xFF;
+                windowId = len == 13 ? (payload[12] & 0xFF) : 0;
+            } else {
+                invSlot = len == 11 ? (payload[10] & 0xFF) : 0;
+                hotbarSlot = invSlot;
+            }
+        } else if (len >= 17) {
+            count = payload[10] & 0xFF;
+            if (count == 0) {
+                count = 1;
+            }
+            meta = (short) (((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF));
+            int rawNbtLen = (payload[13] & 0xFF) | ((payload[14] & 0xFF) << 8);
+            if (rawNbtLen >= 0 && rawNbtLen < 32767 && 15 + rawNbtLen + 2 <= len) {
+                nbtOff = 15;
+                nbtLen = rawNbtLen;
+                invSlot = payload[15 + nbtLen] & 0xFF;
+                hotbarSlot = payload[16 + nbtLen] & 0xFF;
+                windowId = (17 + nbtLen < len) ? (payload[17 + nbtLen] & 0xFF) : 0;
+            } else {
+                nbtLen = 0;
+                invSlot = payload[len - 2] & 0xFF;
+                hotbarSlot = payload[len - 1] & 0xFF;
+            }
+        } else if (len >= 15) {
+            count = payload[10] & 0xFF;
+            if (count == 0) {
+                count = 1;
+            }
+            meta = (short) (((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF));
+            invSlot = payload[13] & 0xFF;
+            hotbarSlot = payload[14] & 0xFF;
+            windowId = len == 16 ? (payload[15] & 0xFF) : 0;
+        } else if (len == 14) {
+            count = 1;
+            meta = (short) (((payload[10] & 0xFF) << 8) | (payload[11] & 0xFF));
+            invSlot = payload[12] & 0xFF;
+            hotbarSlot = payload[13] & 0xFF;
+        } else if (len >= 12) {
+            count = 1;
+            invSlot = payload[10] & 0xFF;
+            hotbarSlot = payload[11] & 0xFF;
+            windowId = len == 13 ? (payload[12] & 0xFF) : 0;
+        } else {
+            count = 1;
+            invSlot = len == 11 ? (payload[10] & 0xFF) : 0;
+            hotbarSlot = invSlot;
+        }
+
+        int zigId = 0;
+        int zigAux = 0;
+        int slotSize;
+        if (id <= 0) {
+            slotSize = 1;
+        } else {
+            zigId = (id << 1) ^ (id >> 31);
+            int encodedMeta = meta < 0 ? 0x7FFF : (meta & 0x7FFF);
+            int aux = (encodedMeta << 8) | (count & 0xFF);
+            zigAux = (aux << 1) ^ (aux >> 31);
+            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLen;
+        }
+
+        int totalLen = 1 + unsignedVarLongSize(eid) + slotSize + 3;
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOB_EQUIPMENT_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        if (id <= 0) {
+            out[p++] = 0;
+        } else {
+            p = writeUnsignedVarIntTo(out, p, zigId);
+            p = writeUnsignedVarIntTo(out, p, zigAux);
+            out[p++] = (byte) (nbtLen & 0xFF);
+            out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
+            if (nbtLen > 0) {
+                System.arraycopy(payload, nbtOff, out, p, nbtLen);
+                p += nbtLen;
+            }
+            out[p++] = 0; // canPlaceOn count
+            out[p++] = 0; // canDestroy count
+        }
+        out[p++] = (byte) (invSlot & 0xFF);
+        out[p++] = (byte) (hotbarSlot & 0xFF);
+        out[p] = (byte) (windowId & 0xFF);
+        return InboundResult.forward(out);
     }
 
     private static byte[] translateMobEquipmentInbound(byte[] payload, LegacyProtocol src) {
@@ -1999,13 +2192,25 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMobEquipmentOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMobEquipmentOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         LegacyStream.LegacySlot item = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
-        int invSlot = in.readByte();
-        int hotbarSlot = in.readByte();
+        int invSlot = in.remaining() > 0 ? in.readByte() : 0;
+        int hotbarSlot = in.remaining() > 0 ? in.readByte() : 0;
         int windowId = in.remaining() > 0 ? in.readByte() : 0;
+
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            byte[] out = new byte[8 + legacy014SlotSize(item) + 2];
+            writeLongBE(out, 0, wireEid);
+            int p = writeLegacy014SlotTo(out, 8, item);
+            out[p++] = (byte) (invSlot & 0xFF);
+            out[p] = (byte) (hotbarSlot & 0xFF);
+            return out;
+        }
 
         LegacyStream out = LegacyStream.writer(40);
         out.writeEntityRuntimeId(dst, eid);
@@ -2183,10 +2388,19 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateAnimateOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateAnimateOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         int action = in.readVarInt();
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            byte[] out = new byte[9];
+            out[0] = (byte) (action & 0xFF);
+            writeLongBE(out, 1, wireEid);
+            return out;
+        }
         LegacyStream out = LegacyStream.writer(16);
         if (dst.isBefore90()) {
             out.writeByte(action);
