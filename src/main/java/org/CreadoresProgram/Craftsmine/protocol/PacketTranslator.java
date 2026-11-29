@@ -248,7 +248,7 @@ public final class PacketTranslator {
                 return LegacyContentMapper.translateEntityEventOutbound(payload, target, spawnInfo);
             }
             case 0x1d -> {
-                return translateMobEffectOutboundResult(payload, target);
+                return translateMobEffectOutboundResult(payload, target, state);
             }
             case 0x29 -> {
                 return translateSetEntityLinkOutbound(payload, target);
@@ -1502,7 +1502,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         // MySoft PacketPool no define tabla para el protocolo 90: getPacketIdByMagic() resuelve
         // hacia abajo hasta PacketsIds81 (MOB_EFFECT_PACKET = 0x19) aunque la serializacion de
         // campos ya es VarInt/UnsignedVarLong (umbral >= 90, MobEffectPacket.php:54-87). Usar la
@@ -1534,6 +1534,40 @@ public final class PacketTranslator {
         // isBefore92() delimita la version del cliente; isBefore90() mas abajo solo la serializacion.
         if (effectId <= 0 || (dst.isBefore92() && effectId > 23) || effectId > 24) {
             return OutboundResult.drop(false);
+        }
+
+        if (dst.isBefore80()) {
+            if (eventId < 1 || eventId > 3) {
+                return OutboundResult.drop(false);
+            }
+            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
+            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer/AddEntity usan
+            // el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x solo reconoce el eid
+            // recibido en StartGamePacket.
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            int wireAmplifier = Math.max(0, Math.min(255, amplifier));
+            int wireDuration = eventId == 3 ? 0 : (duration < 0 ? Integer.MAX_VALUE : duration);
+            byte[] pkt = new byte[17];
+            pkt[0] = (byte) (legacyId & 0xFF);
+            pkt[1] = (byte) (wireEid >>> 56);
+            pkt[2] = (byte) (wireEid >>> 48);
+            pkt[3] = (byte) (wireEid >>> 40);
+            pkt[4] = (byte) (wireEid >>> 32);
+            pkt[5] = (byte) (wireEid >>> 24);
+            pkt[6] = (byte) (wireEid >>> 16);
+            pkt[7] = (byte) (wireEid >>> 8);
+            pkt[8] = (byte) wireEid;
+            pkt[9] = (byte) eventId;
+            pkt[10] = (byte) effectId;
+            pkt[11] = (byte) wireAmplifier;
+            pkt[12] = (byte) (particles ? 1 : 0);
+            pkt[13] = (byte) (wireDuration >>> 24);
+            pkt[14] = (byte) (wireDuration >>> 16);
+            pkt[15] = (byte) (wireDuration >>> 8);
+            pkt[16] = (byte) wireDuration;
+            return OutboundResult.forward(pkt);
         }
 
         LegacyStream out = LegacyStream.writer(24);
