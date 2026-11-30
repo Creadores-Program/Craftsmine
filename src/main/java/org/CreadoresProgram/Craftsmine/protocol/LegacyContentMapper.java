@@ -385,7 +385,6 @@ public final class LegacyContentMapper {
             // "Raw mutton, Cooked mutton, Fire charges, Name tags, Leads, Carrot on a stick, Tipped arrows,
             // Horse armor"). Saddle (329): sin montura ni monta en 0.14 (la monta de cerdos llego en 0.15.0),
             // primer registro en el binario 0.15.0 (Multiversion-014 creative_items/81/creativeitems.json:329).
-            // Barcas de madera (333:1..5): 0.14 solo conoce la barca 333:0 desde 0.11; las variantes por madera
             // aparecen en el binario 0.15.0 (creative_items/81: 333:0..5). Items de puerta separados (427..431):
             // el creativo vanilla 0.14 usa 324:0 x6 (creativeitems60.json, Nukkit-Retro Item.java:1475) y los
             // ids 427..431 solo existen en el binario 0.15.0 (creative_items/81: 427..431). Los Spawn Eggs de
@@ -394,7 +393,7 @@ public final class LegacyContentMapper {
             // Vex 105 y mobs modernos 108+) se filtran mas abajo via mapEntityTypeOutbound.
             if ((id == 262 && meta > 0) || id == 385 || id == 398
                     || (id >= 416 && id <= 421) || id == 423 || id == 424
-                    || id == 329 || (id == 333 && meta > 0) || (id >= 427 && id <= 431)) {
+                    || id == 329 || (id >= 427 && id <= 431)) {
                 return creativeMode ? null : LegacyStream.LegacySlot.AIR;
             }
         }
