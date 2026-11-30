@@ -282,6 +282,9 @@ public final class PacketTranslator {
             case 0x29 -> {
                 return translateSetEntityLinkOutbound(payload, target);
             }
+            case 0x30 -> {
+                return translateContainerOpenOutboundResult(payload, target, state);
+            }
             case 0x31 -> {
                 // Evita reenviar inventarios modernos mal mapeados a 0x31 como ContainerClosePacket (1 byte)
                 if (payload.length > 1) {
@@ -339,7 +342,8 @@ public final class PacketTranslator {
             case 0x2b -> translateSetSpawnPositionOutbound(payload, target);
             case 0x2c -> translateAnimateOutbound(payload, target, state);
             case 0x2d -> translateRespawnOutbound(payload, target);
-            case 0x30 -> translateContainerOpenOutbound(payload, target);
+            // 0x30 (ContainerOpen) se maneja en el switch superior con traduccion completa
+            // (pid + payload) via OutboundResult: sanitizacion de tipo de ventana y slots reales 0.14.x.
             case 0x31 -> translateContainerCloseOutbound(payload, target);
             case 0x33 -> translateContainerSetDataOutbound(payload, target);
             case 0x35 -> translateCraftingDataOutbound(payload, target);
@@ -1637,6 +1641,22 @@ public final class PacketTranslator {
 
         LegacyStream out = LegacyStream.writer(128);
         out.writeByte(legacyId & 0xFF);
+        if (dst.isBefore80()) {
+            // Layout exacto 0.14.x (protocolos < v0_15_4=82; Nukkit-Retro AddEntityPacket.java:40-56 y
+            // test Legacy014PacketTest.addEntityShouldUseClassic014Layout byte-a-byte):
+            // entityRuntimeId longBE + type intBE + pos/motion floatBE + yaw/pitch floatBE EN GRADOS
+            // (el v113 viaja escalado *256/360, Nukkit-MOT AddEntityPacket.java:225-226) + metadata
+            // legacy + links shortBE(0), SIN el int de "modificadores" que solo aparece desde 0.15.4.
+            out.writeEntityRuntimeId(dst, eidRuntime);
+            out.writeIntBE(mappedType);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+            out.writeVector3(dst, motion[0], motion[1], motion[2]);
+            out.writeFloatBE(yaw * (360.0f / 256.0f));
+            out.writeFloatBE(pitch * (360.0f / 256.0f));
+            out.writeBytes(meta);
+            out.writeShortBE(0);
+            return OutboundResult.forward(out.toByteArray());
+        }
         if (dst.isBefore90()) {
             // Formato AddActorPacket < 90 (MySoft lines 189-231):
             // entityRuntimeId + intBE(type) + pos BE + motion BE + yaw BE + pitch BE + modifiers(intBE 0) + meta + links(shortBE 0)
@@ -2425,9 +2445,16 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateContainerOpenOutbound(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerOpenOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return OutboundResult.drop(false);
+        }
         if (!dst.isBefore110()) {
-            return payload;
+            byte[] passthrough = new byte[1 + payload.length];
+            passthrough[0] = (byte) (legacyId & 0xFF);
+            System.arraycopy(payload, 0, passthrough, 1, payload.length);
+            return OutboundResult.forward(passthrough);
         }
         LegacyStream in = LegacyStream.reader(payload);
         int windowId = in.readByte();
@@ -2435,8 +2462,20 @@ public final class PacketTranslator {
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
         long eid = in.remaining() > 0 ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113) : -1L;
 
-        int legacySlots = resolveHardcodedWindowSlots((byte) type);
+        // 0.14.x (41-70): el cliente solo conoce los tipos de ventana 0..8 del InventoryType de
+        // Nukkit-Retro (CHEST=0, CRAFTING=1, FURNACE=2, ENCHANT=3, BREWING=4, ANVIL=5, DISPENSER=6,
+        // DROPPER=7, HOPPER=8, InventoryType.java:8-20). Un tipo posterior (Beacon 13, Trading 15,
+        // Structure 14, CommandBlock 16, Loom 24+...) no existe en 0.14 y crashea el cliente:
+        // se suprime el paquete (la ventana nunca se abre en el cliente).
+        if (dst.isBefore80() && (type < 0 || type > 8)) {
+            return OutboundResult.drop(false);
+        }
+
+        int legacySlots = dst.isBefore80()
+                ? resolvePre80WindowSlots(windowId, type, state)
+                : resolveHardcodedWindowSlots((byte) type);
         LegacyStream out = LegacyStream.writer(24);
+        out.writeByte(legacyId & 0xFF);
         out.writeByte(windowId);
         out.writeByte(type);
         if (dst.isBefore90()) {
@@ -2444,7 +2483,10 @@ public final class PacketTranslator {
             out.writeIntBE(bp[0]);
             out.writeIntBE(bp[1]);
             out.writeIntBE(bp[2]);
-            if (dst.isBefore80() && eid != -1L) {
+            if (dst.isBefore80()) {
+                // Nukkit-Retro ContainerOpenPacket (isBefore0160) SIEMPRE cierra con
+                // putLong(entityId) aunque valga -1 (ContainerOpenPacket.java:33-38);
+                // escribirlo incondicionalmente evita quedarse 8 bytes corto.
                 out.writeLongBE(eid);
             }
         } else {
@@ -2452,7 +2494,32 @@ public final class PacketTranslator {
             out.writeBlockPosition(dst, bp[0], bp[1], bp[2]);
             out.writeEntityUniqueId(dst, eid);
         }
-        return out.toByteArray();
+        return OutboundResult.forward(out.toByteArray());
+    }
+
+    /**
+     * Resuelve el numero REAL de slots de la ventana para 0.14.x consultando el inventario abierto
+     * del jugador (Player.getWindowById, Player.java:8990); el v113 ContainerOpenPacket no lleva
+     * tamano y un doble cofre (DoubleChestInventory, 54 slots) necesita 54 en el campo slots:
+     * con 27 el SetContent posterior escribe indices 27..53 fuera de la ventana del cliente y lo
+     * crashea (Nukkit-Retro ContainerInventory.onOpen envia this.getSize(), ContainerInventory.java:36-52).
+     * Fallback a la tabla por tipo si no hay jugador/servidor (tests unitarios).
+     */
+    private static int resolvePre80WindowSlots(int windowId, int type, LegacySessionState state) {
+        try {
+            if (state != null && cn.nukkit.Server.getInstance() != null) {
+                cn.nukkit.Player player = cn.nukkit.Server.getInstance().getPlayerExact(state.getUsername());
+                if (player != null) {
+                    cn.nukkit.inventory.Inventory inv = player.getWindowById(windowId);
+                    if (inv != null && inv.getSize() > 0) {
+                        return inv.getSize();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Sin acceso al mundo (tests): fallback a la tabla por tipo
+        }
+        return resolveHardcodedWindowSlots((byte) type);
     }
 
     private static int resolveHardcodedWindowSlots(int signedWindowType) {
@@ -2550,10 +2617,16 @@ public final class PacketTranslator {
             }
         }
         if (isCreative && dst.isBefore80()) {
-            mappedSlots = LegacyContentMapper.mergeCreativeUnionForPre80(mappedSlots);
+            // 0.14.x: la lista creativa se REEMPLAZA por la lista vanilla exacta de creativeitems60.json
+            // (Nukkit-Retro Item.java:1475 + Player.java:1255-1259): la lista v113 filtrada dejaba
+            // pasar items de 0.15.0+ que el cliente 0.14 no conoce y crasheaban la pestana creativa.
+            mappedSlots = LegacyContentMapper.creativeItemsForPre80();
         }
-        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory, pero 0.15.x solo soporta 36 slots en windowId=0
-        if (windowId == 0 && dst.isBefore90() && mappedSlots.size() > 36) {
+        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory: 0.14.x los necesita COMPLETOS
+        // (Nukkit-Retro PlayerInventory.java:392-420 "PE is stupid and shows 9 less slots than you send
+        // it"; VeoZax BaseInventory.php:327-359 anade 9 airs), mientras que 0.15.x solo soporta 36 en
+        // windowId=0 (recorte historico intacto para 80..89).
+        if (windowId == 0 && !dst.isBefore80() && dst.isBefore90() && mappedSlots.size() > 36) {
             mappedSlots = new ArrayList<>(mappedSlots.subList(0, 36));
         }
 
@@ -3124,7 +3197,7 @@ public final class PacketTranslator {
                     int dot2 = token.indexOf('.', dot1 + 1);
                     if (dot2 > dot1 + 1) {
                         String payloadPart = token.substring(dot1 + 1, dot2);
-                        String decoded = decodeJwtSegment(payloadPart);
+                        String decoded = decodeJwtSegments(payloadPart);
                         if (decoded != null) {
                             String found = extractDisplayNameFromJson(decoded);
                             if (found != null) {
@@ -3140,7 +3213,7 @@ public final class PacketTranslator {
         return "Jugador";
     }
 
-    private static String decodeJwtSegment(String b64) {
+    private static String decodeJwtSegments(String b64) {
         try {
             byte[] raw = java.util.Base64.getUrlDecoder().decode(b64);
             return new String(raw, StandardCharsets.UTF_8);
