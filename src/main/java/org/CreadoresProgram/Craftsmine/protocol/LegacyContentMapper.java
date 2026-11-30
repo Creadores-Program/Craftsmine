@@ -3,9 +3,7 @@ package org.CreadoresProgram.Craftsmine.protocol;
 import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.List;
 
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.EntitySpawnInfo;
 
@@ -31,62 +29,6 @@ public final class LegacyContentMapper {
     public static final int DATA_TYPE_VECTOR3F = 8;
 
     private static final int EVENT_ADD_PARTICLE_MASK = 0x4000;
-
-    /** Lista EXACTA del inventario creativo 0.14.x (protocolos 41-70) en orden vanilla:
-     * Nukkit-Retro creativeitems60.json (pool 60 para 41-70, Item.java:1475
-     * registerProtocolCreativeItems + Player.java:1255-1259), 474 entradas (id << 16 | meta).
-     * Reemplaza a la union anterior con creative_items/81 de VeoZax, que incluia ~173 items
-     * de 0.15.0+ inexistentes en el cliente 0.14 y crasheaban la pestana creativa. */
-    private static final int[] CREATIVE_ITEMS_014 = new int[]{
-        0x00040000, 0x00620000, 0x00620001, 0x00620002, 0x00620003, 0x00300000, 0x00050000, 0x00050001, 0x00050002, 0x00050003,
-        0x00050004, 0x00050005, 0x002D0000, 0x00010000, 0x00010001, 0x00010002, 0x00010003, 0x00010004, 0x00010005, 0x00010006,
-        0x00030000, 0x00F30000, 0x00020000, 0x006E0000, 0x00520000, 0x00AC0000, 0x009F0000, 0x009F0001, 0x009F0002, 0x009F0003,
-        0x009F0004, 0x009F0005, 0x009F0006, 0x009F0007, 0x009F0008, 0x009F0009, 0x009F000A, 0x009F000B, 0x009F000C, 0x009F000D,
-        0x009F000E, 0x009F000F, 0x00180000, 0x00180001, 0x00180002, 0x000C0000, 0x000C0001, 0x000D0000, 0x00110000, 0x00110001,
-        0x00110002, 0x00110003, 0x00A20000, 0x00A20001, 0x00700000, 0x00570000, 0x00580000, 0x00070000, 0x00430000, 0x00350000,
-        0x00860000, 0x00870000, 0x00880000, 0x00A30000, 0x00A40000, 0x006C0000, 0x00800000, 0x006D0000, 0x00720000, 0x009C0000,
-        0x002C0000, 0x002C0001, 0x009E0000, 0x009E0001, 0x009E0002, 0x009E0003, 0x009E0004, 0x009E0005, 0x002C0003, 0x002C0004,
-        0x002C0005, 0x002C0006, 0x002C0007, 0x009B0000, 0x009B0001, 0x009B0002, 0x00100000, 0x000F0000, 0x000E0000, 0x00380000,
-        0x00150000, 0x00490000, 0x00810000, 0x00310000, 0x004F0000, 0x00AE0000, 0x00500000, 0x00790000, 0x008B0000, 0x008B0001,
-        0x006F0000, 0x00290000, 0x002A0000, 0x00390000, 0x00160000, 0x00AD0000, 0x00850000, 0x00980000, 0x004E0000, 0x00140000,
-        0x00590000, 0x006A0000, 0x00410000, 0x00130000, 0x00660000, 0x01440000, 0x01440000, 0x01440000, 0x01440000, 0x01440000,
-        0x01440000, 0x014A0000, 0x00600000, 0x00A70000, 0x00550000, 0x00550001, 0x00550002, 0x00550003, 0x00550004, 0x00550005,
-        0x00710000, 0x006B0000, 0x00B70000, 0x00B80000, 0x00B90000, 0x00BB0000, 0x00BA0000, 0x00650000, 0x01630000, 0x002F0000,
-        0x01410000, 0x003A0000, 0x00F50000, 0x00360000, 0x00360000, 0x003D0000, 0x017B0000, 0x00780000, 0x00910000, 0x00910004,
-        0x00910008, 0x00250000, 0x00260000, 0x00260001, 0x00260002, 0x00260003, 0x00260004, 0x00260005, 0x00260006, 0x00260007,
-        0x00260008, 0x00270000, 0x00280000, 0x00510000, 0x00670000, 0x00560000, 0x005B0000, 0x001E0000, 0x00AA0000, 0x001F0001,
-        0x001F0002, 0x00200000, 0x00060000, 0x00060001, 0x00060002, 0x00060003, 0x00060004, 0x00060005, 0x00120000, 0x00120001,
-        0x00120002, 0x00120003, 0x00A10000, 0x00A10001, 0x01620000, 0x01430000, 0x01860000, 0x00340000, 0x00740000, 0x00230000,
-        0x00230007, 0x00230006, 0x00230005, 0x00230004, 0x00230003, 0x00230002, 0x00230001, 0x0023000F, 0x0023000E, 0x0023000D,
-        0x0023000C, 0x0023000B, 0x0023000A, 0x00230009, 0x00230008, 0x00AB0000, 0x00AB0007, 0x00AB0006, 0x00AB0005, 0x00AB0004,
-        0x00AB0003, 0x00AB0002, 0x00AB0001, 0x00AB000F, 0x00AB000E, 0x00AB000D, 0x00AB000C, 0x00AB000B, 0x00AB000A, 0x00AB0009,
-        0x00AB0008, 0x008B0000, 0x008B0001, 0x006F0000, 0x00290000, 0x002A0000, 0x00390000, 0x00160000, 0x00AD0000, 0x00850000,
-        0x00980000, 0x004E0000, 0x00140000, 0x00590000, 0x006A0000, 0x00410000, 0x00130000, 0x00660000, 0x01440000, 0x01440000,
-        0x01440000, 0x01440000, 0x01440000, 0x01440000, 0x014A0000, 0x00600000, 0x00A70000, 0x00550000, 0x00550001, 0x00550002,
-        0x00550003, 0x00550004, 0x00550005, 0x00710000, 0x006B0000, 0x00B70000, 0x00B80000, 0x00B90000, 0x00BB0000, 0x00BA0000,
-        0x00650000, 0x01630000, 0x002F0000, 0x01410000, 0x003A0000, 0x00F50000, 0x00360000, 0x00360000, 0x003D0000, 0x017B0000,
-        0x00780000, 0x00910000, 0x00910004, 0x00910008, 0x00250000, 0x00260000, 0x00260001, 0x00260002, 0x00260003, 0x00260004,
-        0x00260005, 0x00260006, 0x00260007, 0x00260008, 0x00270000, 0x00280000, 0x00510000, 0x00670000, 0x00560000, 0x005B0000,
-        0x001E0000, 0x00AA0000, 0x001F0001, 0x001F0002, 0x00200000, 0x00060000, 0x00060001, 0x00060002, 0x00060003, 0x00060004,
-        0x00060005, 0x00120000, 0x00120001, 0x00120002, 0x00120003, 0x00A10000, 0x00A10001, 0x01620000, 0x01430000, 0x01860000,
-        0x00340000, 0x00740000, 0x00230000, 0x00230007, 0x00230006, 0x00230005, 0x00230004, 0x00230003, 0x00230002, 0x00230001,
-        0x0023000F, 0x0023000E, 0x0023000D, 0x0023000C, 0x0023000B, 0x0023000A, 0x00230009, 0x00230008, 0x00AB0000, 0x00AB0007,
-        0x00AB0006, 0x00AB0005, 0x00AB0004, 0x00AB0003, 0x00AB0002, 0x00AB0001, 0x00AB000F, 0x00AB000E, 0x00AB000D, 0x00AB000C,
-        0x00AB000B, 0x00AB000A, 0x00AB0009, 0x00AB0008, 0x00320000, 0x01450000, 0x01450001, 0x01450008, 0x0145000A, 0x002E0000,
-        0x014B0000, 0x01050000, 0x015A0000, 0x01030000, 0x01670000, 0x015B0000, 0x01590000, 0x01480000, 0x017F000F, 0x017F0020,
-        0x017F0011, 0x010C0000, 0x01220000, 0x010D0000, 0x010E0000, 0x010F0000, 0x01100000, 0x01230000, 0x01110000, 0x01120000,
-        0x01130000, 0x010B0000, 0x01240000, 0x01000000, 0x01010000, 0x01020000, 0x01140000, 0x01250000, 0x01150000, 0x01160000,
-        0x01170000, 0x011B0000, 0x01260000, 0x011C0000, 0x011D0000, 0x011E0000, 0x012A0000, 0x012B0000, 0x012C0000, 0x012D0000,
-        0x012E0000, 0x012F0000, 0x01300000, 0x01310000, 0x01320000, 0x01330000, 0x01340000, 0x01350000, 0x01360000, 0x01370000,
-        0x01380000, 0x01390000, 0x013A0000, 0x013B0000, 0x013C0000, 0x013D0000, 0x014C0000, 0x01070000, 0x01070001, 0x01080000,
-        0x01090000, 0x010A0000, 0x01840000, 0x01180000, 0x01190000, 0x011F0000, 0x01200000, 0x013E0000, 0x014E0000, 0x01510000,
-        0x01610000, 0x01960000, 0x01530000, 0x01540000, 0x01060000, 0x01600000, 0x01520000, 0x01280000, 0x01270000, 0x01690000,
-        0x016A0000, 0x01CA0000, 0x01580000, 0x01040000, 0x01420000, 0x015D0000, 0x015D0001, 0x015D0002, 0x015D0003, 0x015E0000,
-        0x015E0001, 0x01290000, 0x013F0000, 0x01400000, 0x016D0000, 0x016E0000, 0x016B0000, 0x016C0000, 0x01680000, 0x01870000,
-        0x01880000, 0x01890000, 0x01650000, 0x01900000, 0x01730000, 0x01550000, 0x01210000, 0x015C0000, 0x015F0000, 0x015F0007,
-        0x015F0006, 0x015F0005, 0x015F0004, 0x015F0003, 0x015F0002, 0x015F0001, 0x015F000F, 0x015F000E, 0x015F000D, 0x015F000C,
-        0x015F000B, 0x015F000A, 0x015F0009, 0x015F0008
-    };
 
     private LegacyContentMapper() {
     }
@@ -438,9 +380,21 @@ public final class LegacyContentMapper {
 
         if (dst.isBefore80()) {
             // Items exclusivos de 0.15.0+: Tipped Arrows (262:1+), Fire Charge (385), Carrot on a Stick (398),
-            // Horse Armors (416..419), Lead (420), Name Tag (421), Mutton Raw/Cooked (423, 424)
+            // Horse Armors (416..419), Lead (420), Name Tag (421), Mutton Raw/Cooked (423, 424) — Pocket
+            // Edition v0.15.0 alpha "Friendly Update" (minecraft.fandom.com/wiki/Pocket_Edition_v0.15.0_alpha:
+            // "Raw mutton, Cooked mutton, Fire charges, Name tags, Leads, Carrot on a stick, Tipped arrows,
+            // Horse armor"). Saddle (329): sin montura ni monta en 0.14 (la monta de cerdos llego en 0.15.0),
+            // primer registro en el binario 0.15.0 (Multiversion-014 creative_items/81/creativeitems.json:329).
+            // Barcas de madera (333:1..5): 0.14 solo conoce la barca 333:0 desde 0.11; las variantes por madera
+            // aparecen en el binario 0.15.0 (creative_items/81: 333:0..5). Items de puerta separados (427..431):
+            // el creativo vanilla 0.14 usa 324:0 x6 (creativeitems60.json, Nukkit-Retro Item.java:1475) y los
+            // ids 427..431 solo existen en el binario 0.15.0 (creative_items/81: 427..431). Los Spawn Eggs de
+            // mobs 0.15+ (Horse 23, Donkey 24, Mule 25, SkeletonHorse 26, ZombieHorse 27, Stray 46, Husk 47,
+            // PolarBear 28, Llama 29, Guardian 49/50, Shulker 54, Endermite 55, Vindicator 57, Evoker 104,
+            // Vex 105 y mobs modernos 108+) se filtran mas abajo via mapEntityTypeOutbound.
             if ((id == 262 && meta > 0) || id == 385 || id == 398
-                    || (id >= 416 && id <= 421) || id == 423 || id == 424) {
+                    || (id >= 416 && id <= 421) || id == 423 || id == 424
+                    || id == 329 || (id == 333 && meta > 0) || (id >= 427 && id <= 431)) {
                 return creativeMode ? null : LegacyStream.LegacySlot.AIR;
             }
         }
@@ -633,23 +587,6 @@ public final class LegacyContentMapper {
             }
         }
         return true;
-    }
-
-    /**
-     * Lista exacta del inventario creativo 0.14.x (protocolos 41-70), en el mismo orden vanilla que
-     * Nukkit-Retro envia desde creativeitems60.json (Item.getCreativeItems(protocol) ->
-     * ContainerSetContentPacket SPECIAL_CREATIVE 0x79, Player.java:1255-1259). Los items llegan
-     * con count=1 y sin NBT, tal como Item.get(id, damage, count) los construye en
-     * Item.registerProtocolCreativeItems (Item.java:1475-1500).
-     */
-    public static List<LegacyStream.LegacySlot> creativeItemsForPre80() {
-        List<LegacyStream.LegacySlot> items = new ArrayList<>(CREATIVE_ITEMS_014.length);
-        for (int key : CREATIVE_ITEMS_014) {
-            int id = (key >>> 16) & 0xFFFF;
-            int meta = key & 0xFFFF;
-            items.add(new LegacyStream.LegacySlot(id, meta, 1, new byte[0], new String[0], new String[0]));
-        }
-        return items;
     }
 
     private static byte[] sanitizeItemNbtForSlot(byte[] nbt, LegacyProtocol dst) {

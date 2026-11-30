@@ -2616,12 +2616,14 @@ public final class PacketTranslator {
                 throw malformed;
             }
         }
-        if (isCreative && dst.isBefore80()) {
-            // 0.14.x: la lista creativa se REEMPLAZA por la lista vanilla exacta de creativeitems60.json
-            // (Nukkit-Retro Item.java:1475 + Player.java:1255-1259): la lista v113 filtrada dejaba
-            // pasar items de 0.15.0+ que el cliente 0.14 no conoce y crasheaban la pestana creativa.
-            mappedSlots = LegacyContentMapper.creativeItemsForPre80();
-        }
+        // Creativo 0.14.x (< 80): FILTRADO DINAMICO de la lista v113 de Nukkit-MOT. mapSlotOutbound
+        // (creativeMode=true) conserva los bloques/items/spawn eggs validos en 0.14.x en el orden
+        // upstream (incluye items custom con NBT saneado y libros encantados con encantamientos
+        // <= 24) y elimina los de 0.15.0+ (Lead, Name Tag, Fire Charge, Carrot on a Stick, Horse
+        // Armors, Mutton, Saddle, barcas de madera, puertas 427..431, Tipped Arrows, Observer,
+        // pistones y Spawn Eggs de mobs 0.15+: Horse/Donkey/Mule/Stray/Husk/etc.) que crashean la
+        // pestana creativa del cliente 0.14. Referencias: Nukkit-Retro ProtocolInfo.java:115-119
+        // (todo 0.14.x = pool creativo 60), creativeitems60.json, Multiversion-014 creative_items/81.
         // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory: 0.14.x los necesita COMPLETOS
         // (Nukkit-Retro PlayerInventory.java:392-420 "PE is stupid and shows 9 less slots than you send
         // it"; VeoZax BaseInventory.php:327-359 anade 9 airs), mientras que 0.15.x solo soporta 36 en

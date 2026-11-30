@@ -2,6 +2,8 @@ package org.CreadoresProgram.Craftsmine;
 
 import cn.nukkit.nbt.NBTIO;
 import cn.nukkit.nbt.tag.CompoundTag;
+import cn.nukkit.nbt.tag.ListTag;
+import cn.nukkit.nbt.tag.ShortTag;
 import cn.nukkit.utils.BinaryStream;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -25,9 +27,7 @@ import java.io.IOException;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -464,14 +464,76 @@ class Legacy014ProtocolBridgeTest {
         assertNull(LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_70));
         assertEquals("horse.jumpStrength", LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_80));
 
-        // Creativo 0.14.x en ContainerSetContent (0x79): lista EXACTA vanilla de creativeitems60.json
-        // (Nukkit-Retro Item.java:1475 + Player.java:1255-1259), 474 items, SIN items 0.15.0+
+        // Creativo 0.14.x en ContainerSetContent (0x79): FILTRADO DINAMICO de la lista v113 que envia
+        // Nukkit-MOT (dump real via Item.getCreativeItems(113): 1029 items / 889 unicos). mapSlotOutbound
+        // conserva los bloques/items/spawn eggs validos de 0.14.x EN EL ORDEN upstream (incluye items
+        // validos que el creativo vanilla 0.14 no listaba: pociones y brew de 0.12.1, rieles/redstone de
+        // 0.13/0.14, mushroom stew, pescado 349:1..3/460..463, conejo 411..415, item frame 389, repeater 356,
+        // comparator 404, hopper 410, cauldron 380, mapas 395, cabezas 397:0..4, manzana encantada 466,
+        // coarse dirt 3:1, monster egg 97, grass path 198, flores dobles 175, etc.) y elimina los 0.15.0+.
+        // Referencias: Nukkit-Retro ProtocolInfo.java:115-119 (todo 0.14.x comparte el pool creativo 60),
+        // creativeitems60.json (creativo vanilla 0.14) y Multiversion-014 creative_items/81 (binario 0.15.0).
+        List<int[]> keep = List.of(
+                // Vanilla 0.14 (creativeitems60.json)
+                new int[]{4, 0}, new int[]{98, 0}, new int[]{48, 0}, new int[]{35, 0}, new int[]{324, 0},
+                new int[]{330, 0}, new int[]{349, 1}, new int[]{458, 0}, new int[]{383, 15}, new int[]{383, 32},
+                new int[]{383, 17},
+                // Validos 0.14 fuera del creativo vanilla: bloques (0.9.0..0.14.0)
+                new int[]{3, 1}, new int[]{60, 0}, new int[]{66, 0}, new int[]{27, 0}, new int[]{28, 0},
+                new int[]{23, 0}, new int[]{25, 0}, new int[]{69, 0}, new int[]{70, 0}, new int[]{72, 0},
+                new int[]{76, 0}, new int[]{77, 0}, new int[]{123, 0}, new int[]{125, 0}, new int[]{126, 0},
+                new int[]{131, 0}, new int[]{143, 0}, new int[]{146, 0}, new int[]{147, 0}, new int[]{148, 0},
+                new int[]{151, 0}, new int[]{97, 0}, new int[]{99, 14}, new int[]{100, 14}, new int[]{165, 0},
+                new int[]{179, 0}, new int[]{180, 0}, new int[]{182, 0}, new int[]{175, 0}, new int[]{198, 0},
+                // Validos 0.14 fuera del creativo vanilla: items (0.11..0.14.0)
+                new int[]{282, 0}, new int[]{333, 0}, new int[]{342, 0}, new int[]{356, 0}, new int[]{367, 0},
+                new int[]{369, 0}, new int[]{370, 0}, new int[]{372, 0}, new int[]{373, 5}, new int[]{373, 35},
+                new int[]{374, 0}, new int[]{375, 0}, new int[]{376, 0}, new int[]{377, 0}, new int[]{378, 0},
+                new int[]{380, 0}, new int[]{382, 0}, new int[]{384, 0}, new int[]{389, 0}, new int[]{394, 0},
+                new int[]{395, 0}, new int[]{396, 0}, new int[]{404, 0}, new int[]{407, 0}, new int[]{408, 0},
+                new int[]{410, 0}, new int[]{411, 0}, new int[]{412, 0}, new int[]{413, 0}, new int[]{414, 0},
+                new int[]{415, 0}, new int[]{457, 0}, new int[]{459, 0}, new int[]{460, 0}, new int[]{461, 0},
+                new int[]{462, 0}, new int[]{463, 0}, new int[]{466, 0},
+                // Spawn eggs de mobs nativos de 0.14.x (Nukkit-Retro entity/passive + entity/mob)
+                new int[]{383, 10}, new int[]{383, 11}, new int[]{383, 22}, new int[]{383, 33}, new int[]{383, 45},
+                new int[]{383, 48});
+        // 0.15.0+ (Pocket Edition v0.15.0 alpha + binario MySoft 81) y 1.0.x/1.1.x: EXCLUIDOS
+        List<int[]> drop = List.of(
+                new int[]{262, 6}, new int[]{329, 0}, new int[]{333, 1}, new int[]{333, 5}, new int[]{385, 0},
+                new int[]{398, 0}, new int[]{416, 0}, new int[]{417, 0}, new int[]{418, 0}, new int[]{419, 0},
+                new int[]{420, 0}, new int[]{421, 0}, new int[]{423, 0}, new int[]{424, 0}, new int[]{427, 0},
+                new int[]{428, 0}, new int[]{429, 0}, new int[]{430, 0}, new int[]{431, 0},
+                new int[]{29, 0}, new int[]{33, 0}, new int[]{34, 0}, new int[]{251, 0},
+                new int[]{383, 23}, new int[]{383, 24}, new int[]{383, 25}, new int[]{383, 26}, new int[]{383, 27},
+                new int[]{383, 28}, new int[]{383, 29}, new int[]{383, 46}, new int[]{383, 47}, new int[]{383, 49},
+                new int[]{383, 50}, new int[]{383, 54}, new int[]{383, 55}, new int[]{383, 57}, new int[]{383, 104},
+                new int[]{383, 105}, new int[]{383, 121}, new int[]{383, 130},
+                new int[]{368, 0}, new int[]{381, 0}, new int[]{426, 0}, new int[]{432, 0}, new int[]{437, 0},
+                new int[]{441, 0}, new int[]{444, 0}, new int[]{445, 0}, new int[]{450, 0}, new int[]{452, 0},
+                new int[]{208, 0}, new int[]{218, 0}, new int[]{236, 0}, new int[]{241, 0}, new int[]{355, 1},
+                new int[]{395, 2}, new int[]{397, 5}, new int[]{464, 0}, new int[]{500, 0});
+        // Entrada intercalada (drops entre keeps) para verificar que el filtro conserva el orden upstream
+        List<int[]> creativeInput = new ArrayList<>(keep.size() + drop.size());
+        int dropIdx = 0;
+        for (int i = 0; i < keep.size(); i++) {
+            creativeInput.add(keep.get(i));
+            if (i % 7 == 6 && dropIdx < drop.size()) {
+                creativeInput.add(drop.get(dropIdx++));
+            }
+        }
+        while (dropIdx < drop.size()) {
+            creativeInput.add(drop.get(dropIdx++));
+        }
+
         LegacyStream creativeIn = LegacyStream.writer(64);
         creativeIn.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         creativeIn.writeUnsignedVarInt(0x79);
         creativeIn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
-        creativeIn.writeUnsignedVarInt(1);
-        creativeIn.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(1, 0, 1, new byte[0], new String[0], new String[0]));
+        creativeIn.writeUnsignedVarInt(creativeInput.size());
+        for (int[] e : creativeInput) {
+            creativeIn.writeSlot(LegacyProtocol.PROTOCOL_113,
+                    new LegacyStream.LegacySlot(e[0], e[1], 1, new byte[0], new String[0], new String[0]));
+        }
         creativeIn.writeUnsignedVarInt(0);
 
         PacketTranslator.OutboundResult creativeOut = PacketTranslator.translateOutbound(creativeIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
@@ -480,38 +542,86 @@ class Legacy014ProtocolBridgeTest {
         LegacyStream cRead = LegacyStream.reader(creativeOut.legacyPacket(), 1, creativeOut.legacyPacket().length - 1);
         assertEquals(0x79, cRead.readByte());
         int count = cRead.readShortBE();
-        assertEquals(474, count, "La lista creativa 0.14.x debe ser la exacta de creativeitems60.json");
-        Set<Integer> keys = new HashSet<>();
-        List<Integer> firstKeys = new ArrayList<>();
+        assertEquals(keep.size(), count, "El creativo 0.14.x dinamico conserva exactamente los items validos");
+        List<Integer> outKeys = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
             LegacyStream.LegacySlot s = cRead.readSlot(LegacyProtocol.PROTOCOL_70);
-            keys.add((s.id() << 16) | (s.meta() & 0xFFFF));
-            if (i < 6) {
-                firstKeys.add((s.id() << 16) | (s.meta() & 0xFFFF));
-            }
-            assertNotEquals(29, s.id());
-            assertNotEquals(33, s.id());
-            assertNotEquals(420, s.id());
-            assertNotEquals(421, s.id());
+            outKeys.add((s.id() << 16) | (s.meta() & 0xFFFF));
         }
-        // Orden vanilla exacto de creativeitems60.json (primeros 6: cobblestone + stone bricks)
-        assertEquals(List.of((4 << 16), (98 << 16), (98 << 16) | 1, (98 << 16) | 2, (98 << 16) | 3, (48 << 16)), firstKeys);
-        // Items vanilla 0.14 presentes
-        assertTrue(keys.contains(5 << 16));
-        assertTrue(keys.contains((383 << 16) | 15));
-        assertTrue(keys.contains((383 << 16) | 32));
-        assertTrue(keys.contains((383 << 16) | 17));
-        assertTrue(keys.contains((351 << 16) | 8));
-        // Items 0.15.0+ EXCLUIDOS de la lista creativa 0.14.x (crashean la pestana creativa)
-        assertFalse(keys.contains(404 << 16));
-        assertFalse(keys.contains(389 << 16));
-        assertFalse(keys.contains(165 << 16));
-        assertFalse(keys.contains(175 << 16));
-        assertFalse(keys.contains((460 << 16) | 1));
-        assertFalse(keys.contains((373 << 16) | 5));
-        assertFalse(keys.contains((383 << 16) | 45));
-        assertTrue(keys.contains((349 << 16) | 1)); // conejo crudo: SI es vanilla 0.14
-        assertFalse(keys.contains((333 << 16) | 2));
+        List<Integer> expectedKeys = new ArrayList<>(keep.size());
+        for (int[] e : keep) {
+            expectedKeys.add((e[0] << 16) | e[1]);
+        }
+        assertEquals(expectedKeys, outKeys, "Orden upstream preservado: filtrado puro sin reordenar la lista");
+        for (int[] d : drop) {
+            assertFalse(outKeys.contains((d[0] << 16) | d[1]),
+                    "Item 0.15+/1.x " + d[0] + ":" + d[1] + " no debe llegar al creativo 0.14.x");
+        }
+        // Eggs explicitos del pedido: Horse 23 / Donkey 24 / Mule 25 / Stray 46 / Husk 47 excluidos;
+        // WitherSkeleton 48 y Witch 45 nativos conservados
+        assertFalse(outKeys.contains((383 << 16) | 23));
+        assertFalse(outKeys.contains((383 << 16) | 24));
+        assertFalse(outKeys.contains((383 << 16) | 25));
+        assertFalse(outKeys.contains((383 << 16) | 46));
+        assertFalse(outKeys.contains((383 << 16) | 47));
+        assertTrue(outKeys.contains((383 << 16) | 48));
+        assertTrue(outKeys.contains((383 << 16) | 45));
+
+        // Mismo filtrado dinamico en el protocolo mas bajo del rango (41): sin diferencias de pool
+        // (Nukkit-Retro ProtocolInfo.java:115-119: 45/46/60/70 -> pool 60)
+        LegacyStream p41In = LegacyStream.writer(64);
+        p41In.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
+        p41In.writeUnsignedVarInt(0x79);
+        p41In.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        p41In.writeUnsignedVarInt(4);
+        p41In.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(4, 0, 1, new byte[0], new String[0], new String[0]));
+        p41In.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(420, 0, 1, new byte[0], new String[0], new String[0]));
+        p41In.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(383, 46, 1, new byte[0], new String[0], new String[0]));
+        p41In.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(383, 32, 1, new byte[0], new String[0], new String[0]));
+        p41In.writeUnsignedVarInt(0);
+        PacketTranslator.OutboundResult p41Out = PacketTranslator.translateOutbound(p41In.toByteArray(), LegacyProtocol.PROTOCOL_41, true);
+        assertFalse(p41Out.suppress());
+        LegacyStream p41Read = LegacyStream.reader(p41Out.legacyPacket(), 1, p41Out.legacyPacket().length - 1);
+        assertEquals(0x79, p41Read.readByte());
+        assertEquals(2, p41Read.readShortBE());
+        assertEquals(4, p41Read.readSlot(LegacyProtocol.PROTOCOL_41).id());
+        assertEquals(383, p41Read.readSlot(LegacyProtocol.PROTOCOL_41).id());
+
+        // Libros encantados (403) en creativo: se conservan solo con encantamientos validos de 0.14.x
+        // (LegacyNbtConverter.java:304-313: id <= 24 en < 110; Mending 26 es 1.1.x)
+        CompoundTag sharpBook = new CompoundTag();
+        ListTag<CompoundTag> sharpEnch = new ListTag<>("ench");
+        CompoundTag sharpEntry = new CompoundTag();
+        sharpEntry.put("id", new ShortTag("id", (short) 9));
+        sharpEntry.put("lvl", new ShortTag("lvl", (short) 1));
+        sharpEnch.add(sharpEntry);
+        sharpBook.putList(sharpEnch);
+        byte[] sharpNbt = NBTIO.write(sharpBook, ByteOrder.LITTLE_ENDIAN, false);
+        assertNotNull(LegacyContentMapper.mapSlotOutbound(
+                new LegacyStream.LegacySlot(403, 0, 1, sharpNbt, new String[0], new String[0]),
+                LegacyProtocol.PROTOCOL_70, true));
+
+        CompoundTag mendingBook = new CompoundTag();
+        ListTag<CompoundTag> mendingEnch = new ListTag<>("ench");
+        CompoundTag mendingEntry = new CompoundTag();
+        mendingEntry.put("id", new ShortTag("id", (short) 26));
+        mendingEntry.put("lvl", new ShortTag("lvl", (short) 1));
+        mendingEnch.add(mendingEntry);
+        mendingBook.putList(mendingEnch);
+        byte[] mendingNbt = NBTIO.write(mendingBook, ByteOrder.LITTLE_ENDIAN, false);
+        assertNull(LegacyContentMapper.mapSlotOutbound(
+                new LegacyStream.LegacySlot(403, 0, 1, mendingNbt, new String[0], new String[0]),
+                LegacyProtocol.PROTOCOL_70, true));
+
+        // Silla (329), barcas de madera (333:1..5) y puertas 427..431: exclusivos del binario 0.15.0
+        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
+        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 2, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
+        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
+        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
+        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
+        assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
+        assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
+        assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
 
         // ChunkTranslator degrada Piston (33) -> Cobblestone (4) y elimina PistonArm tile entity
         LegacyStream subChunk = LegacyStream.writer(10300);
