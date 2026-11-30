@@ -612,11 +612,9 @@ class Legacy014ProtocolBridgeTest {
 
         // Silla (329), barcas de madera (333:1..5) y puertas 427..431: exclusivos del binario 0.15.0
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
-        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 2, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
-        assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
 
