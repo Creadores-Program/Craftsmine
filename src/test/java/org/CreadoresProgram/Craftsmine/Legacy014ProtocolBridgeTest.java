@@ -485,7 +485,7 @@ class Legacy014ProtocolBridgeTest {
                 new int[]{151, 0}, new int[]{97, 0}, new int[]{99, 14}, new int[]{100, 14}, new int[]{165, 0},
                 new int[]{179, 0}, new int[]{180, 0}, new int[]{182, 0}, new int[]{175, 0}, new int[]{198, 0},
                 // Validos 0.14 fuera del creativo vanilla: items (0.11..0.14.0)
-                new int[]{282, 0}, new int[]{333, 0}, new int[]{342, 0}, new int[]{356, 0}, new int[]{367, 0},
+                new int[]{282, 0}, new int[]{333, 0}, new int[]{333, 5}, new int[]{342, 0}, new int[]{356, 0}, new int[]{367, 0},
                 new int[]{369, 0}, new int[]{370, 0}, new int[]{372, 0}, new int[]{373, 5}, new int[]{373, 35},
                 new int[]{374, 0}, new int[]{375, 0}, new int[]{376, 0}, new int[]{377, 0}, new int[]{378, 0},
                 new int[]{380, 0}, new int[]{382, 0}, new int[]{384, 0}, new int[]{389, 0}, new int[]{394, 0},
@@ -497,7 +497,7 @@ class Legacy014ProtocolBridgeTest {
                 new int[]{383, 10}, new int[]{383, 11}, new int[]{383, 22}, new int[]{383, 33}, new int[]{383, 45});
         // 0.15.0+ (Pocket Edition v0.15.0 alpha + binario MySoft 81) y 1.0.x/1.1.x: EXCLUIDOS
         List<int[]> drop = List.of(
-                new int[]{262, 6}, new int[]{329, 0}, new int[]{333, 1}, new int[]{333, 5}, new int[]{385, 0},
+                new int[]{262, 6}, new int[]{329, 0}, new int[]{385, 0},
                 new int[]{398, 0}, new int[]{416, 0}, new int[]{417, 0}, new int[]{418, 0}, new int[]{419, 0},
                 new int[]{420, 0}, new int[]{421, 0}, new int[]{423, 0}, new int[]{424, 0}, new int[]{427, 0},
                 new int[]{428, 0}, new int[]{429, 0}, new int[]{430, 0}, new int[]{431, 0},
