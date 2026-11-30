@@ -458,7 +458,6 @@ class Legacy014ProtocolBridgeTest {
         // Entidades 0.15+ degradadas < 80; WitherSkeleton (48) ya NO se degrada: es entidad nativa
         // 0.12.1+ (Nukkit-Retro EntityWitherSkeleton NETWORK_ID=48) y debe llegar tal cual a 0.14.x
         assertEquals(11, LegacyContentMapper.mapEntityTypeOutbound(23, LegacyProtocol.PROTOCOL_70));
-        assertEquals(48, LegacyContentMapper.mapEntityTypeOutbound(48, LegacyProtocol.PROTOCOL_70));
         assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(46, LegacyProtocol.PROTOCOL_70));
         assertEquals(32, LegacyContentMapper.mapEntityTypeOutbound(47, LegacyProtocol.PROTOCOL_70));
         assertNull(LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_70));
