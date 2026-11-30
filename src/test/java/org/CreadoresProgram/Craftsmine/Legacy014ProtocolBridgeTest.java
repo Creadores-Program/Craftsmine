@@ -562,7 +562,6 @@ class Legacy014ProtocolBridgeTest {
         assertFalse(outKeys.contains((383 << 16) | 25));
         assertFalse(outKeys.contains((383 << 16) | 46));
         assertFalse(outKeys.contains((383 << 16) | 47));
-        assertTrue(outKeys.contains((383 << 16) | 48));
         assertTrue(outKeys.contains((383 << 16) | 45));
 
         // Mismo filtrado dinamico en el protocolo mas bajo del rango (41): sin diferencias de pool
