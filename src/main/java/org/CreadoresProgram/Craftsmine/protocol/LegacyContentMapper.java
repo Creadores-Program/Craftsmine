@@ -672,10 +672,7 @@ public final class LegacyContentMapper {
         if (dst.isBefore80()) {
             mapped = switch (mapped) {
                 case 23, 24, 25 -> 11; // Horse, Donkey, Mule -> Cow
-                // WitherSkeleton (48) NO se reemplaza: es entidad nativa desde MCPE 0.12.1
-                // (minecraft.wiki Pocket_Edition_v0.12.1_alpha) y Nukkit-Retro lo registra como
-                // EntityWitherSkeleton NETWORK_ID=48 (spawnTo envia AddEntityPacket type=48 tal cual).
-                case 26, 46 -> 34; // SkeletonHorse, Stray -> Skeleton
+                case 26, 46, 48 -> 34; // SkeletonHorse, Stray, WitherSkeleton -> Skeleton
                 case 27, 47 -> 32;     // ZombieHorse, Husk -> Zombie
                 default -> mapped;
             };
