@@ -3197,7 +3197,7 @@ public final class PacketTranslator {
                     int dot2 = token.indexOf('.', dot1 + 1);
                     if (dot2 > dot1 + 1) {
                         String payloadPart = token.substring(dot1 + 1, dot2);
-                        String decoded = decodeJwtSegments(payloadPart);
+                        String decoded = decodeJwtSegment(payloadPart);
                         if (decoded != null) {
                             String found = extractDisplayNameFromJson(decoded);
                             if (found != null) {
@@ -3213,7 +3213,7 @@ public final class PacketTranslator {
         return "Jugador";
     }
 
-    private static String decodeJwtSegments(String b64) {
+    private static String decodeJwtSegment(String b64) {
         try {
             byte[] raw = java.util.Base64.getUrlDecoder().decode(b64);
             return new String(raw, StandardCharsets.UTF_8);
