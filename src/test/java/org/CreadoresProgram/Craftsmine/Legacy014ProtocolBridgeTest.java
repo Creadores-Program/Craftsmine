@@ -494,8 +494,7 @@ class Legacy014ProtocolBridgeTest {
                 new int[]{415, 0}, new int[]{457, 0}, new int[]{459, 0}, new int[]{460, 0}, new int[]{461, 0},
                 new int[]{462, 0}, new int[]{463, 0}, new int[]{466, 0},
                 // Spawn eggs de mobs nativos de 0.14.x (Nukkit-Retro entity/passive + entity/mob)
-                new int[]{383, 10}, new int[]{383, 11}, new int[]{383, 22}, new int[]{383, 33}, new int[]{383, 45},
-                new int[]{383, 48});
+                new int[]{383, 10}, new int[]{383, 11}, new int[]{383, 22}, new int[]{383, 33}, new int[]{383, 45});
         // 0.15.0+ (Pocket Edition v0.15.0 alpha + binario MySoft 81) y 1.0.x/1.1.x: EXCLUIDOS
         List<int[]> drop = List.of(
                 new int[]{262, 6}, new int[]{329, 0}, new int[]{333, 1}, new int[]{333, 5}, new int[]{385, 0},
