@@ -434,13 +434,17 @@ class Legacy014ProtocolBridgeTest {
 
     @Test
     void test015PlusFiltersDowngradesCreativeUnionAndChunks() throws IOException {
-        // Bloques 0.15+ -> 4:0 / 0:0
+        // Bloques 0.15+ -> 4:0 / 5:0 (piston extension -> PLANKS, no AIR)
         assertEquals((4 << 8), LegacyContentMapper.mapBlockAndMeta(29, 0, LegacyProtocol.PROTOCOL_70));
         assertEquals((4 << 8), LegacyContentMapper.mapBlockAndMeta(33, 2, LegacyProtocol.PROTOCOL_70));
-        assertEquals(0, LegacyContentMapper.mapBlockAndMeta(34, 0, LegacyProtocol.PROTOCOL_41));
+        // PISTON_HEAD/extension (34) -> PLANKS (5) en 0.14.x; el brazo moderno 472 tambien termina en planks
+        assertEquals((5 << 8), LegacyContentMapper.mapBlockAndMeta(34, 0, LegacyProtocol.PROTOCOL_41));
+        assertEquals((5 << 8), LegacyContentMapper.mapBlockAndMeta(34, 3, LegacyProtocol.PROTOCOL_70));
+        assertEquals((5 << 8), LegacyContentMapper.mapBlockAndMeta(472, 3, LegacyProtocol.PROTOCOL_70));
         assertEquals((4 << 8), LegacyContentMapper.mapBlockAndMeta(251, 0, LegacyProtocol.PROTOCOL_70));
-        // En 0.15.x (80) deben seguir siendo validos!
+        // En 0.15.x (80) deben seguir siendo validos! (los pistones existen desde 0.15.0)
         assertEquals((29 << 8), LegacyContentMapper.mapBlockAndMeta(29, 0, LegacyProtocol.PROTOCOL_80));
+        assertEquals((34 << 8) | 3, LegacyContentMapper.mapBlockAndMeta(472, 3, LegacyProtocol.PROTOCOL_80));
 
         // Items 0.15+ filtrados < 80
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 6, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
@@ -451,14 +455,17 @@ class Legacy014ProtocolBridgeTest {
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(423, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(420, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, false));
 
-        // Entidades 0.15+ degradadas < 80
+        // Entidades 0.15+ degradadas < 80; WitherSkeleton (48) ya NO se degrada: es entidad nativa
+        // 0.12.1+ (Nukkit-Retro EntityWitherSkeleton NETWORK_ID=48) y debe llegar tal cual a 0.14.x
         assertEquals(11, LegacyContentMapper.mapEntityTypeOutbound(23, LegacyProtocol.PROTOCOL_70));
-        assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(48, LegacyProtocol.PROTOCOL_70));
+        assertEquals(48, LegacyContentMapper.mapEntityTypeOutbound(48, LegacyProtocol.PROTOCOL_70));
+        assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(46, LegacyProtocol.PROTOCOL_70));
         assertEquals(32, LegacyContentMapper.mapEntityTypeOutbound(47, LegacyProtocol.PROTOCOL_70));
         assertNull(LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_70));
         assertEquals("horse.jumpStrength", LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_80));
 
-        // Creative union en ContainerSetContent (0x79) -> 518 items sin pistones/etiquetas
+        // Creativo 0.14.x en ContainerSetContent (0x79): lista EXACTA vanilla de creativeitems60.json
+        // (Nukkit-Retro Item.java:1475 + Player.java:1255-1259), 474 items, SIN items 0.15.0+
         LegacyStream creativeIn = LegacyStream.writer(64);
         creativeIn.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         creativeIn.writeUnsignedVarInt(0x79);
@@ -473,24 +480,38 @@ class Legacy014ProtocolBridgeTest {
         LegacyStream cRead = LegacyStream.reader(creativeOut.legacyPacket(), 1, creativeOut.legacyPacket().length - 1);
         assertEquals(0x79, cRead.readByte());
         int count = cRead.readShortBE();
-        assertTrue(count >= 515, "Se esperaban >= 515 items creativos en la union 0.14.x, actual=" + count);
+        assertEquals(474, count, "La lista creativa 0.14.x debe ser la exacta de creativeitems60.json");
         Set<Integer> keys = new HashSet<>();
+        List<Integer> firstKeys = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             LegacyStream.LegacySlot s = cRead.readSlot(LegacyProtocol.PROTOCOL_70);
             keys.add((s.id() << 16) | (s.meta() & 0xFFFF));
+            if (i < 6) {
+                firstKeys.add((s.id() << 16) | (s.meta() & 0xFFFF));
+            }
+            assertNotEquals(29, s.id());
             assertNotEquals(33, s.id());
             assertNotEquals(420, s.id());
             assertNotEquals(421, s.id());
         }
-        // Items rescatados VeoZax + variantes pez Nukkit-Retro
-        assertTrue(keys.contains(404 << 16));
-        assertTrue(keys.contains(389 << 16));
-        assertTrue(keys.contains(165 << 16));
-        assertTrue(keys.contains((460 << 16) | 1));
-        assertTrue(keys.contains((373 << 16) | 5));
-        assertTrue(keys.contains((383 << 16) | 45));
-        assertTrue(keys.contains((349 << 16) | 1));
-        assertTrue(keys.contains((350 << 16) | 1));
+        // Orden vanilla exacto de creativeitems60.json (primeros 6: cobblestone + stone bricks)
+        assertEquals(List.of((4 << 16), (98 << 16), (98 << 16) | 1, (98 << 16) | 2, (98 << 16) | 3, (48 << 16)), firstKeys);
+        // Items vanilla 0.14 presentes
+        assertTrue(keys.contains(5 << 16));
+        assertTrue(keys.contains((383 << 16) | 15));
+        assertTrue(keys.contains((383 << 16) | 32));
+        assertTrue(keys.contains((383 << 16) | 17));
+        assertTrue(keys.contains((351 << 16) | 8));
+        // Items 0.15.0+ EXCLUIDOS de la lista creativa 0.14.x (crashean la pestana creativa)
+        assertFalse(keys.contains(404 << 16));
+        assertFalse(keys.contains(389 << 16));
+        assertFalse(keys.contains(165 << 16));
+        assertFalse(keys.contains(175 << 16));
+        assertFalse(keys.contains((460 << 16) | 1));
+        assertFalse(keys.contains((373 << 16) | 5));
+        assertFalse(keys.contains((383 << 16) | 45));
+        assertTrue(keys.contains((349 << 16) | 1)); // conejo crudo: SI es vanilla 0.14
+        assertFalse(keys.contains((333 << 16) | 2));
 
         // ChunkTranslator degrada Piston (33) -> Cobblestone (4) y elimina PistonArm tile entity
         LegacyStream subChunk = LegacyStream.writer(10300);
@@ -524,5 +545,192 @@ class Legacy014ProtocolBridgeTest {
         byte[] colData = chRead.readByteArray(LegacyProtocol.PROTOCOL_70);
         assertEquals(4, colData[0] & 0xFF); // Piston -> Cobblestone (4)
         assertEquals(83204, colData.length); // PistonArm eliminado -> sin bytes de tile entity al final
+    }
+
+    @Test
+    void testPre80InventoryWindowKeeps45SlotsWithHotbar() {
+        // Nukkit-Retro PlayerInventory.java:392-420 envia 36 slots reales + 9 vacios ("PE is stupid
+        // and shows 9 less slots than you send it") y hotbar con offset +9; 0.14.x debe recibir los
+        // 45 slots COMPLETOS (el recorte a 36 es solo de 0.15.x 80..89).
+        LegacyStream inv = LegacyStream.writer(512);
+        inv.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
+        inv.writeUnsignedVarInt(0);
+        inv.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L);
+        inv.writeUnsignedVarInt(45);
+        for (int i = 0; i < 45; i++) {
+            inv.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        }
+        inv.writeUnsignedVarInt(9);
+        for (int i = 0; i < 9; i++) {
+            inv.writeVarInt(i + 9);
+        }
+
+        PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(inv.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(out.suppress());
+        assertEquals(0xB9, out.legacyPacket()[0] & 0xFF);
+        LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+        assertEquals(0, r.readByte());
+        assertEquals(45, r.readShortBE());
+        for (int i = 0; i < 45; i++) {
+            assertEquals(0, r.readSlot(LegacyProtocol.PROTOCOL_70).id());
+        }
+        assertEquals(9, r.readShortBE());
+        for (int i = 0; i < 9; i++) {
+            assertEquals(i + 9, r.readIntBE());
+        }
+        assertEquals(0, r.remaining());
+    }
+
+    @Test
+    void testPre80ContainerOpenSanitizesUnknownTypesAndAppendsEntityId() {
+        // 0.14.x ContainerOpenPacket (Nukkit-Retro ContainerOpenPacket.java:33-38): windowId + type +
+        // slots shortBE + x/y/z intBE + entityId longBE (SIEMPRE presente, -1 por defecto).
+        // Tipos validos 0..8 (Nukkit-Retro InventoryType.java:8-20); Beacon (13) no existe en 0.14.
+        LegacyStream hopper = LegacyStream.writer(32);
+        hopper.writeByte(ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        hopper.writeByte(12); // windowId
+        hopper.writeByte(8);  // HOPPER
+        hopper.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 10, 64, 20);
+        hopper.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        PacketTranslator.OutboundResult hopperOut = PacketTranslator.translateOutbound(hopper.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(hopperOut.suppress());
+        assertEquals(0xB5, hopperOut.legacyPacket()[0] & 0xFF);
+        LegacyStream hr = LegacyStream.reader(hopperOut.legacyPacket(), 1, hopperOut.legacyPacket().length - 1);
+        assertEquals(12, hr.readByte());
+        assertEquals(8, hr.readByte());
+        assertEquals(5, hr.readShortBE()); // hopper = 5 slots (fallback por tipo)
+        assertEquals(10, hr.readIntBE());
+        assertEquals(64, hr.readIntBE());
+        assertEquals(20, hr.readIntBE());
+        assertEquals(-1L, hr.readLongBE()); // entityId longBE incondicional
+        assertEquals(0, hr.remaining());
+
+        // Cofre simple (type 0) sin Server activo: fallback 27 slots + longBE -1
+        LegacyStream chest = LegacyStream.writer(32);
+        chest.writeByte(ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        chest.writeByte(13);
+        chest.writeByte(0); // CHEST
+        chest.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
+        chest.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        PacketTranslator.OutboundResult chestOut = PacketTranslator.translateOutbound(chest.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(chestOut.suppress());
+        LegacyStream cr = LegacyStream.reader(chestOut.legacyPacket(), 1, chestOut.legacyPacket().length - 1);
+        assertEquals(13, cr.readByte());
+        assertEquals(0, cr.readByte());
+        assertEquals(27, cr.readShortBE());
+        cr.readIntBE();
+        cr.readIntBE();
+        cr.readIntBE();
+        assertEquals(-1L, cr.readLongBE());
+        assertEquals(0, cr.remaining());
+
+        // Beacon (13) no existe en 0.14.x: el paquete se suprime (la ventana nunca abre en el cliente)
+        LegacyStream beacon = LegacyStream.writer(32);
+        beacon.writeByte(ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        beacon.writeByte(14);
+        beacon.writeByte(13); // BEACON (0.16+)
+        beacon.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
+        beacon.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        PacketTranslator.OutboundResult beaconOut = PacketTranslator.translateOutbound(beacon.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertTrue(beaconOut.suppress());
+
+        // En 0.15.x (84) el Beacon SI es un tipo valido: el paquete sigue pasando (sin cambios 80-112)
+        PacketTranslator.OutboundResult beacon84 = PacketTranslator.translateOutbound(beacon.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(beacon84.suppress());
+    }
+
+    @Test
+    void testPre80AddEntityExactLayoutAndWitherSkeletonMetadata() {
+        // Wither Skeleton (48): entidad NATIVA de 0.14.x (anadida en MCPE 0.12.1, Nukkit-Retro
+        // EntityWitherSkeleton NETWORK_ID=48) -> AddEntityPacket 0x98 con type intBE(48) tal cual,
+        // layout exacto < v0_15_4 (AddEntityPacket.java:40-56): SIN int de modificadores y
+        // yaw/pitch en GRADOS (el v113 viaja escalado *256/360).
+        LegacyStream wither = LegacyStream.writer(96);
+        wither.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        wither.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 777L);
+        wither.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 777L);
+        wither.writeUnsignedVarInt(48); // WitherSkeleton nativo
+        wither.writeVector3(LegacyProtocol.PROTOCOL_113, 1.25f, 65.5f, -3.75f);
+        wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        wither.writeFloatLE(45f * (256.0f / 360.0f)); // pitch escalado v113 (Nukkit-MOT escribe pitch primero)
+        wither.writeFloatLE(90f * (256.0f / 360.0f)); // yaw escalado v113
+        wither.writeUnsignedVarInt(0); // sin atributos
+        wither.writeUnsignedVarInt(2); // 2 entradas de metadata v113
+        wither.writeUnsignedVarInt(0); // key 0 DATA_FLAGS
+        wither.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        wither.writeVarLong(1L << 3); // DATA_FLAG_SPRINTING
+        wither.writeUnsignedVarInt(7); // key 7 DATA_AIR
+        wither.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_SHORT);
+        wither.writeShortLE(300);
+
+        PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(out.suppress());
+        assertEquals(0x98, out.legacyPacket()[0] & 0xFF);
+        LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+        assertEquals(777L, r.readEntityRuntimeId(LegacyProtocol.PROTOCOL_70));
+        assertEquals(48, r.readIntBE()); // WitherSkeleton SIN reemplazo
+        assertEquals(1.25f, r.readFloatBE(), 0.0001f);
+        assertEquals(65.5f, r.readFloatBE(), 0.0001f);
+        assertEquals(-3.75f, r.readFloatBE(), 0.0001f);
+        assertEquals(0f, r.readFloatBE(), 0.0001f);
+        assertEquals(0f, r.readFloatBE(), 0.0001f);
+        assertEquals(0f, r.readFloatBE(), 0.0001f);
+        assertEquals(90f, r.readFloatBE(), 0.0001f);  // yaw en GRADOS
+        assertEquals(45f, r.readFloatBE(), 0.0001f);  // pitch en GRADOS
+
+        // Metadata 0.14.x exacta (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:147-181):
+        // flags byte (bit 3 sprinting) + showNametag/silent/noAi (del handler de flags), air LShort 300,
+        // nametag "", leadHolder LLong -1, lead byte 0 y terminador 0x7F. SIN int de modificadores antes.
+        byte[] meta = r.readBytes(26);
+        byte[] expected = new byte[]{
+                0x00, 0x08,             // key 0 (byte) flags = sprinting (1<<3)
+                0x03, 0x00,             // key 3 showNametag = 0
+                0x04, 0x00,             // key 4 silent = 0
+                0x0F, 0x00,             // key 15 noAi = 0
+                0x21, 0x2C, 0x01,       // key 1 (short LE) air = 300
+                (byte) 0x82, 0x00, 0x00,// key 2 (string) nametag = ""
+                (byte) 0xF7,            // key 23 (long): (7 << 5) | 23
+                (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+                0x18, 0x00,             // key 24 lead = 0
+                0x7F                    // terminador
+        };
+        assertArrayEquals(expected, meta);
+        assertEquals(0, r.readShortBE()); // links shortBE(0) al final
+        assertEquals(0, r.remaining());
+
+        // El total del payload equivale al layout Nukkit-Retro SIN los 4 bytes del int modificador
+        // (antes el paquete 0.14 tenia 00 00 00 00 extra entre pitch y la metadata).
+        assertEquals(8 + 4 + 12 + 12 + 8 + meta.length + 2, out.legacyPacket().length - 1);
+    }
+
+    @Test
+    void testPre80AddEntityModifiersIntStillPresentFor015() {
+        // 0.15.10 (84) MANTIENE el int de modificadores y el yaw escalado: protocolos 80-112 intactos.
+        LegacyStream blaze = LegacyStream.writer(96);
+        blaze.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        blaze.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 100L);
+        blaze.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 100L);
+        blaze.writeUnsignedVarInt(43);
+        blaze.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+        blaze.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        blaze.writeFloatLE(32f);  // pitch escalado (v113 escribe pitch primero)
+        blaze.writeFloatLE(64f);  // yaw escalado
+        blaze.writeUnsignedVarInt(0); // sin atributos
+        blaze.writeUnsignedVarInt(0); // sin metadata
+
+        PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(blaze.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(out.suppress());
+        LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+        assertEquals(100L, r.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84));
+        assertEquals(43, r.readIntBE());
+        for (int i = 0; i < 6; i++) {
+            r.readFloatBE();
+        }
+        assertEquals(64f, r.readFloatBE(), 0.0001f); // yaw sin conversion
+        assertEquals(32f, r.readFloatBE(), 0.0001f);
+        assertEquals(0, r.readIntBE()); // int de modificadores PRESENTE en 0.15.x
+        assertEquals(0x7F, r.readByte() & 0xFF); // metadata vacia -> solo terminador
+        assertEquals(0, r.readShortBE()); // links
+        assertEquals(0, r.remaining());
     }
 }
