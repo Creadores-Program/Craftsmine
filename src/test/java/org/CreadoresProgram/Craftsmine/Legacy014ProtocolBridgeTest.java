@@ -696,7 +696,9 @@ class Legacy014ProtocolBridgeTest {
         hopper.writeByte(12); // windowId
         hopper.writeByte(8);  // HOPPER
         hopper.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 10, 64, 20);
-        hopper.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): en v113 (< v1_2_0) el eid
+        // viaja como UnsignedVarInt de 32 bits: -1 -> ff ff ff ff 0f (no VarLong zigzag 0x01).
+        hopper.writeUnsignedVarInt(-1);
         PacketTranslator.OutboundResult hopperOut = PacketTranslator.translateOutbound(hopper.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertFalse(hopperOut.suppress());
         assertEquals(0xB5, hopperOut.legacyPacket()[0] & 0xFF);
@@ -716,7 +718,7 @@ class Legacy014ProtocolBridgeTest {
         chest.writeByte(13);
         chest.writeByte(0); // CHEST
         chest.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
-        chest.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        chest.writeUnsignedVarInt(-1); // UnsignedVarInt 32-bit (Nukkit-MOT v113)
         PacketTranslator.OutboundResult chestOut = PacketTranslator.translateOutbound(chest.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertFalse(chestOut.suppress());
         LegacyStream cr = LegacyStream.reader(chestOut.legacyPacket(), 1, chestOut.legacyPacket().length - 1);
@@ -735,7 +737,7 @@ class Legacy014ProtocolBridgeTest {
         beacon.writeByte(14);
         beacon.writeByte(13); // BEACON (0.16+)
         beacon.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
-        beacon.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        beacon.writeUnsignedVarInt(-1); // UnsignedVarInt 32-bit (Nukkit-MOT v113)
         PacketTranslator.OutboundResult beaconOut = PacketTranslator.translateOutbound(beacon.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertTrue(beaconOut.suppress());
 
@@ -773,5 +775,252 @@ class Legacy014ProtocolBridgeTest {
         assertEquals(0x7F, r.readByte() & 0xFF); // metadata vacia -> solo terminador
         assertEquals(0, r.readShortBE()); // links
         assertEquals(0, r.remaining());
+    }
+
+    /** Escribe un ContainerOpenPacket v113 EXACTO como lo codifica Nukkit-MOT para un cliente 113:
+     * windowId byte + type byte + putBlockVector3 (varint x, uvarint y, varint z) +
+     * putEntityUniqueId -> UnsignedVarInt de 32 bits (DataPacket.java:157-163, -1 = ff ff ff ff 0f). */
+    private static byte[] v113ContainerOpen(int windowId, int type, int x, int y, int z, int eidAsInt) {
+        LegacyStream w = LegacyStream.writer(32);
+        w.writeByte(ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        w.writeByte(windowId);
+        w.writeByte(type);
+        w.writeBlockPosition(LegacyProtocol.PROTOCOL_113, x, y, z);
+        w.writeUnsignedVarInt(eidAsInt);
+        return w.toByteArray();
+    }
+
+    /** Abre una ventana y devuelve el estado con el ContainerOpen ya traducido (rastreo de tipo). */
+    private static LegacySessionState openTrackedWindow(int rawProto, int windowId, int type) {
+        LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, rawProto);
+        PacketTranslator.OutboundResult opened = PacketTranslator.translateOutbound(
+                v113ContainerOpen(windowId, type, 10, 64, 20, -1),
+                LegacyProtocol.resolve(rawProto), true, null, state);
+        assertFalse(opened.suppress());
+        return state;
+    }
+
+    @Test
+    void testPre80ContainerOpenEntityIdDecodesUnsignedVarInt32() {
+        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): para protocolo < v1_2_0
+        // (todo v113) el entityId viaja como UnsignedVarInt de 32 bits (-1 -> ff ff ff ff 0f), NO como
+        // VarLong zigzag (0x01). El ContainerOpen 0.14 (0xB5) debe cerrar con el longBE -1 exacto de
+        // Nukkit-Retro (ContainerOpenPacket.java:21,38); leerlo como VarLong producia
+        // ff ff ff ff 80 00 00 00 (-2147483648) y crasheaba Chest/Trapped Chest/Hopper en 41-70.
+        PacketTranslator.OutboundResult chestOut = PacketTranslator.translateOutbound(
+                v113ContainerOpen(11, 0, 125, 4, 128, -1), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(chestOut.suppress());
+        assertEquals(0xB5, chestOut.legacyPacket()[0] & 0xFF);
+        LegacyStream c = LegacyStream.reader(chestOut.legacyPacket(), 1, chestOut.legacyPacket().length - 1);
+        assertEquals(11, c.readByte());
+        assertEquals(0, c.readByte());
+        assertEquals(27, c.readShortBE());
+        assertEquals(125, c.readIntBE());
+        assertEquals(4, c.readIntBE());
+        assertEquals(128, c.readIntBE());
+        assertEquals(-1L, c.readLongBE()); // ffffffffffffffff (antes: ffffffff80000000)
+        assertEquals(0, c.remaining());
+
+        // Hopper (type 8): 5 slots + longBE -1 (Nukkit-Retro InventoryType.java:20 HOPPER(5,...,8))
+        PacketTranslator.OutboundResult hopperOut = PacketTranslator.translateOutbound(
+                v113ContainerOpen(11, 8, 10, 64, 20, -1), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(hopperOut.suppress());
+        LegacyStream h = LegacyStream.reader(hopperOut.legacyPacket(), 1, hopperOut.legacyPacket().length - 1);
+        assertEquals(11, h.readByte());
+        assertEquals(8, h.readByte());
+        assertEquals(5, h.readShortBE());
+        assertEquals(10, h.readIntBE());
+        assertEquals(64, h.readIntBE());
+        assertEquals(20, h.readIntBE());
+        assertEquals(-1L, h.readLongBE());
+        assertEquals(0, h.remaining());
+
+        // Contenedor de entidad (minecart): eid positivo se conserva tal cual
+        PacketTranslator.OutboundResult entityOut = PacketTranslator.translateOutbound(
+                v113ContainerOpen(12, 0, 10, 64, 20, 3141), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(entityOut.suppress());
+        LegacyStream e = LegacyStream.reader(entityOut.legacyPacket(), 1, entityOut.legacyPacket().length - 1);
+        assertEquals(12, e.readByte());
+        assertEquals(0, e.readByte());
+        assertEquals(27, e.readShortBE());
+        assertEquals(10, e.readIntBE());
+        assertEquals(64, e.readIntBE());
+        assertEquals(20, e.readIntBE());
+        assertEquals(3141L, e.readLongBE());
+        assertEquals(0, e.remaining());
+    }
+
+    @Test
+    void testBrewingStandFourSlotsAndNoFuelBelow113() {
+        // Nukkit-Retro InventoryType.java:15: BREWING_STAND(4, "Brewing", 4) = 1 INPUT + 3 POTION;
+        // el 5to slot (Blaze Powder fuel, Nukkit-MOT BrewingInventory.java:31-37 / InventoryType.java:19)
+        // es de 1.1.0: en 41-70 y 80-112 el ContainerOpen debe declarar 4 y no 5.
+        for (LegacyProtocol proto : List.of(
+                LegacyProtocol.PROTOCOL_70, LegacyProtocol.PROTOCOL_84, LegacyProtocol.PROTOCOL_105
+        )) {
+            PacketTranslator.OutboundResult open = PacketTranslator.translateOutbound(
+                    v113ContainerOpen(11, 4, 10, 64, 20, -1), proto, true);
+            assertFalse(open.suppress(), "proto=" + proto);
+            LegacyStream r = LegacyStream.reader(open.legacyPacket(), 1, open.legacyPacket().length - 1);
+            assertEquals(11, r.readByte());
+            assertEquals(4, r.readByte());
+            if (proto.isBefore90()) {
+                assertEquals(4, r.readShortBE(), "slots brewing proto=" + proto);
+            } else {
+                assertEquals(4, r.readVarInt(), "slots brewing proto=" + proto);
+            }
+        }
+
+        // SetContent de 5 slots de Nukkit-MOT (fuel en el 4): recortado a 4 < 113
+        for (LegacyProtocol proto : List.of(
+                LegacyProtocol.PROTOCOL_70, LegacyProtocol.PROTOCOL_84, LegacyProtocol.PROTOCOL_105, LegacyProtocol.PROTOCOL_110
+        )) {
+            LegacySessionState state = openTrackedWindow(proto.getProtocol(), 11, 4);
+            LegacyStream setc = LegacyStream.writer(64);
+            setc.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
+            setc.writeUnsignedVarInt(11);
+            setc.writeUnsignedVarInt(1); // eid como UnsignedVarInt (Nukkit-MOT v113)
+            setc.writeUnsignedVarInt(5);
+            for (int i = 0; i < 5; i++) {
+                if (i == 4) { // fuel: blaze powder 377 x4
+                    setc.writeVarInt(377);
+                    setc.writeVarInt((0 << 8) | 4);
+                    setc.writeShortLE(0);
+                    setc.writeVarInt(0);
+                    setc.writeVarInt(0);
+                } else { // pociones/aire
+                    setc.writeVarInt(i == 1 ? 373 : 0);
+                    if (i == 1) {
+                        setc.writeVarInt((1 << 8) | 1);
+                        setc.writeShortLE(0);
+                        setc.writeVarInt(0);
+                        setc.writeVarInt(0);
+                    }
+                }
+            }
+            setc.writeUnsignedVarInt(0);
+            PacketTranslator.OutboundResult res = PacketTranslator.translateOutbound(
+                    setc.toByteArray(), proto, true, null, state);
+            assertFalse(res.suppress(), "proto=" + proto);
+            LegacyStream r = LegacyStream.reader(res.legacyPacket());
+            r.readByte(); // pid
+            if (proto.isBefore110()) {
+                r.readByte(); // windowId byte
+            } else {
+                r.readUnsignedVarInt();
+                r.readEntityUniqueId(proto);
+            }
+            int count = proto.isBefore90() ? r.readShortBE() : r.readUnsignedVarInt();
+            assertEquals(4, count, "SetContent brewing recortado a 4 proto=" + proto);
+            // el slot 4 (blaze powder) ya no debe aparecer: recorrer los 4 slots
+            for (int i = 0; i < 4; i++) {
+                LegacyStream.LegacySlot slot = r.readSlot(proto);
+                assertTrue(slot.id() == 0 || slot.id() == 373, "slot " + i + " proto=" + proto);
+            }
+        }
+
+        // SetSlot con slot 4 (fuel) en ventana brewing: se suprime < 113
+        LegacySessionState st70 = openTrackedWindow(70, 11, 4);
+        LegacyStream ss = LegacyStream.writer(32);
+        ss.writeByte(ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET & 0xFF);
+        ss.writeByte(11);
+        ss.writeVarInt(4);
+        ss.writeVarInt(0);
+        ss.writeVarInt(377);
+        ss.writeVarInt((0 << 8) | 4);
+        ss.writeShortLE(0);
+        ss.writeVarInt(0);
+        ss.writeVarInt(0);
+        ss.writeByte(0);
+        assertTrue(PacketTranslator.translateOutbound(ss.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70).suppress());
+        // slot 0 (ingrediente) SI pasa
+        LegacyStream ss0 = LegacyStream.writer(32);
+        ss0.writeByte(ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET & 0xFF);
+        ss0.writeByte(11);
+        ss0.writeVarInt(0);
+        ss0.writeVarInt(0);
+        ss0.writeVarInt(0); // air
+        ss0.writeByte(0);
+        PacketTranslator.OutboundResult ss0Res = PacketTranslator.translateOutbound(
+                ss0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+        assertFalse(ss0Res.suppress());
+
+        // SetData: fuel (1/2) suprimido en ventana brewing < 113; BREW_TIME (0) pasa
+        for (int property : new int[]{1, 2}) {
+            LegacyStream sd = LegacyStream.writer(16);
+            sd.writeByte(ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+            sd.writeByte(11);
+            sd.writeVarInt(property);
+            sd.writeVarInt(20);
+            assertTrue(PacketTranslator.translateOutbound(
+                    sd.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70).suppress(),
+                    "fuel property " + property);
+        }
+        LegacyStream sd0 = LegacyStream.writer(16);
+        sd0.writeByte(ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+        sd0.writeByte(11);
+        sd0.writeVarInt(0);
+        sd0.writeVarInt(400);
+        PacketTranslator.OutboundResult sd0Res = PacketTranslator.translateOutbound(
+                sd0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+        assertFalse(sd0Res.suppress());
+        LegacyStream sd0r = LegacyStream.reader(sd0Res.legacyPacket());
+        assertEquals(0xB8, sd0r.readByte());
+        assertEquals(11, sd0r.readByte());
+        assertEquals(0, sd0r.readShortBE());
+        assertEquals(400, sd0r.readShortBE());
+
+        // Controles: el FURNACE (tipo 2) conserva sus propiedades 0 y 1
+        // (Nukkit-Retro BlockEntityFurnace.java:264-274 envia property 0 y 1)
+        LegacySessionState furnace = openTrackedWindow(70, 12, 2);
+        for (int property : new int[]{0, 1}) {
+            LegacyStream f = LegacyStream.writer(16);
+            f.writeByte(ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+            f.writeByte(12);
+            f.writeVarInt(property);
+            f.writeVarInt(7);
+            PacketTranslator.OutboundResult fRes = PacketTranslator.translateOutbound(
+                    f.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, furnace);
+            assertFalse(fRes.suppress(), "furnace property " + property);
+        }
+
+        // Control: CHEST (tipo 0) mantiene sus 27 slots en SetContent (sin recorte)
+        LegacySessionState chest = openTrackedWindow(70, 13, 0);
+        LegacyStream chestC = LegacyStream.writer(160);
+        chestC.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
+        chestC.writeUnsignedVarInt(13);
+        chestC.writeUnsignedVarInt(1);
+        chestC.writeUnsignedVarInt(27);
+        for (int i = 0; i < 27; i++) {
+            chestC.writeVarInt(0); // air
+        }
+        chestC.writeUnsignedVarInt(0);
+        PacketTranslator.OutboundResult chestRes = PacketTranslator.translateOutbound(
+                chestC.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, chest);
+        assertFalse(chestRes.suppress());
+        LegacyStream chr = LegacyStream.reader(chestRes.legacyPacket());
+        chr.readByte();
+        chr.readByte();
+        assertEquals(27, chr.readShortBE());
+
+        // ContainerClose libera el rastreo: el windowId puede reutilizarse con otro tipo.
+        // Inbound 0.14.x: pid 0xB6 de ContainerClose en la tabla 0x14 de PacketIdMapper
+        // (PacketIdMapper.java:110, 0x8f..0xcb) + payload de 1 byte windowId
+        // (Nukkit-Retro ContainerClosePacket.java:24-31).
+        LegacyStream close = LegacyStream.writer(4);
+        close.writeByte(0xB6);
+        close.writeByte(11);
+        PacketTranslator.InboundResult closed = PacketTranslator.translateInbound(
+                close.toByteArray(), LegacyProtocol.PROTOCOL_70, st70);
+        assertFalse(closed.suppress());
+        LegacyStream sdAfter = LegacyStream.writer(16);
+        sdAfter.writeByte(ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+        sdAfter.writeByte(11);
+        sdAfter.writeVarInt(1);
+        sdAfter.writeVarInt(20);
+        // tras cerrar la ventana brewing 11, property 1 ya no se filtra (tipo desconocido)
+        PacketTranslator.OutboundResult after = PacketTranslator.translateOutbound(
+                sdAfter.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+        assertFalse(after.suppress());
     }
 }
