@@ -41,6 +41,13 @@ public final class SessionProtocolRegistry {
         private final long connectedAtMillis;
         private final Map<Long, EntitySpawnInfo> spawnedEntities = new ConcurrentHashMap<>();
         private final Map<Long, UUID> trackedPlayerUuids = new ConcurrentHashMap<>();
+        /**
+         * Tipo de ventana (InventoryType.getNetworkType) de cada ventana de contenedor abierta,
+         * registrado al traducir el ContainerOpenPacket (0x30) saliente para poder ajustar
+         * slot counts y propiedades de ContainerSetData/ContainerSetSlot por contenedor
+         * (ej. Brewing Stand 4 slots y sin propiedades de fuel < 113).
+         */
+        private final Map<Integer, Integer> openContainerWindows = new ConcurrentHashMap<>();
 
         public LegacySessionState(ChannelId channelId, SocketAddress remoteAddress, int rawProtocol) {
             this.channelId = channelId;
@@ -145,6 +152,23 @@ public final class SessionProtocolRegistry {
         public void clearEntities() {
             spawnedEntities.clear();
             trackedPlayerUuids.clear();
+        }
+
+        public void trackContainerWindow(int windowId, int containerType) {
+            if (openContainerWindows.size() > 256) {
+                openContainerWindows.clear();
+            }
+            openContainerWindows.put(windowId, containerType);
+        }
+
+        /** Tipo de ventana del contenedor abierto con ese windowId, o -1 si no se conoce. */
+        public int getContainerWindowType(int windowId) {
+            Integer type = openContainerWindows.get(windowId);
+            return type == null ? -1 : type;
+        }
+
+        public void removeContainerWindow(int windowId) {
+            openContainerWindows.remove(windowId);
         }
     }
 
