@@ -453,7 +453,9 @@ class ProtocolBridgeTest {
         openV113.writeByte(2); // windowId
         openV113.writeByte(0); // CONTAINER
         openV113.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 10, 64, 20);
-        openV113.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
+        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): en v113 (< v1_2_0) el eid
+        // viaja como UnsignedVarInt de 32 bits: -1 -> ff ff ff ff 0f (no VarLong zigzag 0x01).
+        openV113.writeUnsignedVarInt(-1);
         PacketTranslator.OutboundResult open015 = PacketTranslator.translateOutbound(openV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
         LegacyStream or015 = LegacyStream.reader(open015.legacyPacket());
         assertEquals(0x2a, or015.readByte());
@@ -1337,7 +1339,7 @@ class ProtocolBridgeTest {
         LegacyStream creativePkt = LegacyStream.writer(v110Creative.size() * 24 + 32);
         creativePkt.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         creativePkt.writeUnsignedVarInt(0x79);
-        creativePkt.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L);
+        creativePkt.writeUnsignedVarInt(1); // eid como UnsignedVarInt 32-bit (Nukkit-MOT v113)
         creativePkt.writeUnsignedVarInt(v110Creative.size());
         for (Item item : v110Creative) {
             byte[] nbt = new byte[0];
@@ -1945,4 +1947,3 @@ class ProtocolBridgeTest {
         }
     }
 }
-
