@@ -26,6 +26,13 @@ public final class PacketTranslator {
 
     private static final int SPECIAL_CREATIVE_WINDOW = 0x79;
 
+    /**
+     * Tipo de ventana del Brewing Stand en el alambre (identico en 0.14.x y v113):
+     * Nukkit-Retro InventoryType.java:15 BREWING_STAND(..., 4) y Nukkit-MOT
+     * InventoryType.java:19 BREWING_STAND(..., 4); Multiversion-014 WindowTypes::BREWING_STAND = 4.
+     */
+    private static final int BREWING_STAND_WINDOW_TYPE = 4;
+
     /** TYPE_SYSTEM en el alambre legado 80..112: valor 5 de la tabla PROTOCOL_81 de MySoft
      *  (TextPacketTypeIds.php). Esa tabla rige todo 81..132 porque MultiversionEnums elige la
      *  primera tabla con clave menor o igual al protocolo destino (la siguiente es PROTOCOL_133). */
@@ -202,7 +209,7 @@ public final class PacketTranslator {
             case 0x2c -> translateAnimateInbound(payload, source);
             case 0x2d -> translateRespawnInbound(payload, source);
             case 0x2e -> translateDropItemInbound(payload, source);
-            case 0x31 -> translateContainerCloseInbound(payload, source);
+            case 0x31 -> translateContainerCloseInbound(payload, source, state);
             case 0x32 -> translateContainerSetSlotInbound(payload, source);
             case 0x36 -> translateCraftingEventInbound(payload, source);
             case 0x37 -> translateAdventureSettingsInbound(payload, source);
@@ -282,6 +289,9 @@ public final class PacketTranslator {
             case 0x29 -> {
                 return translateSetEntityLinkOutbound(payload, target);
             }
+            case 0x30 -> {
+                return translateContainerOpenOutboundResult(payload, target, state);
+            }
             case 0x31 -> {
                 // Evita reenviar inventarios modernos mal mapeados a 0x31 como ContainerClosePacket (1 byte)
                 if (payload.length > 1) {
@@ -289,10 +299,15 @@ public final class PacketTranslator {
                 }
             }
             case 0x32 -> {
-                return translateContainerSetSlotOutboundResult(payload, target);
+                return translateContainerSetSlotOutboundResult(payload, target, state);
+            }
+            case 0x33 -> {
+                // SetData de fuel del Brewing Stand (propiedades 1/2) se suprime < 113: sube al switch
+                // superior porque necesita estado de sesion (tipo de ventana) y puede suprimirse.
+                return translateContainerSetDataOutbound(payload, target, state);
             }
             case 0x34 -> {
-                return translateContainerSetContentOutboundResult(payload, target);
+                return translateContainerSetContentOutboundResult(payload, target, state);
             }
             case 0x38 -> {
                 return translateBlockEntityDataOutbound(payload, target);
@@ -339,9 +354,9 @@ public final class PacketTranslator {
             case 0x2b -> translateSetSpawnPositionOutbound(payload, target);
             case 0x2c -> translateAnimateOutbound(payload, target, state);
             case 0x2d -> translateRespawnOutbound(payload, target);
-            case 0x30 -> translateContainerOpenOutbound(payload, target);
-            case 0x31 -> translateContainerCloseOutbound(payload, target);
-            case 0x33 -> translateContainerSetDataOutbound(payload, target);
+            // 0x30 (ContainerOpen) se maneja en el switch superior con traduccion completa
+            // (pid + payload) via OutboundResult: sanitizacion de tipo de ventana y slots reales 0.14.x.
+            case 0x31 -> translateContainerCloseOutbound(payload, target, state);
             case 0x35 -> translateCraftingDataOutbound(payload, target);
             case 0x37 -> translateAdventureSettingsOutbound(payload, target);
             case 0x3a -> ChunkTranslator.translateOutbound(payload, target);
@@ -1146,7 +1161,12 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateContainerCloseInbound(byte[] payload, LegacyProtocol src) {
+    private static byte[] translateContainerCloseInbound(byte[] payload, LegacyProtocol src, LegacySessionState state) {
+        // El cliente cierra la ventana: liberar el tipo rastreado (el windowId puede reutilizarse
+        // para otro contenedor despues de removeWindow y un tipo obsoleto filtraria SetData/SetSlot).
+        if (state != null && payload.length >= 1) {
+            state.removeContainerWindow(payload[0] & 0xFF);
+        }
         return payload;
     }
 
@@ -1637,6 +1657,22 @@ public final class PacketTranslator {
 
         LegacyStream out = LegacyStream.writer(128);
         out.writeByte(legacyId & 0xFF);
+        if (dst.isBefore80()) {
+            // Layout exacto 0.14.x (protocolos < v0_15_4=82; Nukkit-Retro AddEntityPacket.java:40-56 y
+            // test Legacy014PacketTest.addEntityShouldUseClassic014Layout byte-a-byte):
+            // entityRuntimeId longBE + type intBE + pos/motion floatBE + yaw/pitch floatBE EN GRADOS
+            // (el v113 viaja escalado *256/360, Nukkit-MOT AddEntityPacket.java:225-226) + metadata
+            // legacy + links shortBE(0), SIN el int de "modificadores" que solo aparece desde 0.15.4.
+            out.writeEntityRuntimeId(dst, eidRuntime);
+            out.writeIntBE(mappedType);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+            out.writeVector3(dst, motion[0], motion[1], motion[2]);
+            out.writeFloatBE(yaw * (360.0f / 256.0f));
+            out.writeFloatBE(pitch * (360.0f / 256.0f));
+            out.writeBytes(meta);
+            out.writeShortBE(0);
+            return OutboundResult.forward(out.toByteArray());
+        }
         if (dst.isBefore90()) {
             // Formato AddActorPacket < 90 (MySoft lines 189-231):
             // entityRuntimeId + intBE(type) + pos BE + motion BE + yaw BE + pitch BE + modifiers(intBE 0) + meta + links(shortBE 0)
@@ -2425,18 +2461,47 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateContainerOpenOutbound(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerOpenOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return OutboundResult.drop(false);
+        }
+        // Registrar el tipo de ventana para que SetContent/SetSlot/SetData puedan ajustar slot counts
+        // y propiedades por contenedor (Brewing Stand: 4 slots y sin fuel < 113). El windowId y el
+        // type van al inicio del payload en todas las variantes 41-113 (ContainerOpenPacket.java:63-64).
+        if (state != null && payload.length >= 2) {
+            state.trackContainerWindow(payload[0] & 0xFF, payload[1] & 0xFF);
+        }
         if (!dst.isBefore110()) {
-            return payload;
+            byte[] passthrough = new byte[1 + payload.length];
+            passthrough[0] = (byte) (legacyId & 0xFF);
+            System.arraycopy(payload, 0, passthrough, 1, payload.length);
+            return OutboundResult.forward(passthrough);
         }
         LegacyStream in = LegacyStream.reader(payload);
         int windowId = in.readByte();
         int type = in.readByte();
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
-        long eid = in.remaining() > 0 ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113) : -1L;
+        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): para protocolo < v1_2_0
+        // (todo v113) el entityId viaja como UnsignedVarInt de 32 bits, no como VarLong zigzag:
+        // -1 se serializa como ff ff ff ff 0f. Leerlo como VarLong zigzag produce -2147483648
+        // y el longBE final del ContainerOpen 0.14 crashea el cliente al interpretar el eid.
+        long eid = in.remaining() > 0 ? readV113EntityUniqueId(in) : -1L;
 
-        int legacySlots = resolveHardcodedWindowSlots((byte) type);
+        // 0.14.x (41-70): el cliente solo conoce los tipos de ventana 0..8 del InventoryType de
+        // Nukkit-Retro (CHEST=0, CRAFTING=1, FURNACE=2, ENCHANT=3, BREWING=4, ANVIL=5, DISPENSER=6,
+        // DROPPER=7, HOPPER=8, InventoryType.java:8-20). Un tipo posterior (Beacon 13, Trading 15,
+        // Structure 14, CommandBlock 16, Loom 24+...) no existe en 0.14 y crashea el cliente:
+        // se suprime el paquete (la ventana nunca se abre en el cliente).
+        if (dst.isBefore80() && (type < 0 || type > 8)) {
+            return OutboundResult.drop(false);
+        }
+
+        int legacySlots = dst.isBefore80()
+                ? resolvePre80WindowSlots(windowId, type, state, dst)
+                : resolveLegacyWindowSlots((byte) type, dst);
         LegacyStream out = LegacyStream.writer(24);
+        out.writeByte(legacyId & 0xFF);
         out.writeByte(windowId);
         out.writeByte(type);
         if (dst.isBefore90()) {
@@ -2444,7 +2509,10 @@ public final class PacketTranslator {
             out.writeIntBE(bp[0]);
             out.writeIntBE(bp[1]);
             out.writeIntBE(bp[2]);
-            if (dst.isBefore80() && eid != -1L) {
+            if (dst.isBefore80()) {
+                // Nukkit-Retro ContainerOpenPacket (isBefore0160) SIEMPRE cierra con
+                // putLong(entityId) aunque valga -1 (ContainerOpenPacket.java:33-38);
+                // escribirlo incondicionalmente evita quedarse 8 bytes corto.
                 out.writeLongBE(eid);
             }
         } else {
@@ -2452,7 +2520,65 @@ public final class PacketTranslator {
             out.writeBlockPosition(dst, bp[0], bp[1], bp[2]);
             out.writeEntityUniqueId(dst, eid);
         }
-        return out.toByteArray();
+        return OutboundResult.forward(out.toByteArray());
+    }
+
+    /**
+     * Lee un entityUniqueId del formato v113 canonico de Nukkit-MOT. A diferencia del VarLong
+     * zigzag moderno, para protocolos < v1_2_0 Nukkit-MOT lo serializa como UnsignedVarInt de
+     * 32 bits (DataPacket.putEntityUniqueId, DataPacket.java:157-163: putUnsignedVarInt(eid)),
+     * asi que -1 viaja como ff ff ff ff 0f. El valor se re-extiende a 64 bits con signo para
+     * conservar el -1 de "sin entidad" (putUnsignedVarInt trunca el long a int).
+     */
+    private static long readV113EntityUniqueId(LegacyStream in) {
+        // readUnsignedVarInt devuelve int: enmascarar a 32 bits sin signo antes de re-extender
+        long raw = in.readUnsignedVarInt() & 0xFFFFFFFFL;
+        return (raw & 0x80000000L) != 0 ? raw - 0x100000000L : raw;
+    }
+
+    /**
+     * Resuelve el numero REAL de slots de la ventana para 0.14.x consultando el inventario abierto
+     * del jugador (Nukkit-MOT Player.getWindowById, Player.java:8990; el v113 ContainerOpenPacket no lleva
+     * tamano y un doble cofre (DoubleChestInventory, 54 slots) necesita 54 en el campo slots:
+     * con 27 el SetContent posterior escribe indices 27..53 fuera de la ventana del cliente y lo
+     * crashea (Nukkit-Retro ContainerInventory.onOpen envia this.getSize(), ContainerInventory.java:36-52).
+     * El Brewing Stand de Nukkit-MOT lleva 5 slots (1 input + 3 pociones + 1 fuel, BrewingInventory.java:26-31)
+     * pero el GUI 0.14-1.0.x solo tiene 4 (Nukkit-Retro InventoryType.java:15): se limita a 4 < 113.
+     * Fallback a la tabla por tipo si no hay jugador/servidor (tests unitarios).
+     */
+    private static int resolvePre80WindowSlots(int windowId, int type, LegacySessionState state, LegacyProtocol dst) {
+        if (type == BREWING_STAND_WINDOW_TYPE && dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL) {
+            // Nukkit-Retro InventoryType.java:15: BREWING_STAND(4, "Brewing", 4) = 1 INPUT + 3 POTION
+            return 4;
+        }
+        try {
+            if (state != null && cn.nukkit.Server.getInstance() != null) {
+                cn.nukkit.Player player = cn.nukkit.Server.getInstance().getPlayerExact(state.getUsername());
+                if (player != null) {
+                    cn.nukkit.inventory.Inventory inv = player.getWindowById(windowId);
+                    if (inv != null && inv.getSize() > 0) {
+                        return inv.getSize();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Sin acceso al mundo (tests): fallback a la tabla por tipo
+        }
+        return resolveLegacyWindowSlots((byte) type, dst);
+    }
+
+    /**
+     * Tabla de slots por tipo de ventana ajustada al protocolo destino. Antes de 1.1.0 (protocolo
+     * < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro InventoryType.java:15: 1 INPUT +
+     * 3 POTION); el quinto slot de Blaze Powder como fuel es de 1.1.0 (Nukkit-MOT
+     * InventoryType.java:19: BREWING_STAND(5, "Brewing", 4) "1 INPUT, 3 POTION, 1 FUEL").
+     */
+    private static int resolveLegacyWindowSlots(byte signedWindowType, LegacyProtocol dst) {
+        if (signedWindowType == BREWING_STAND_WINDOW_TYPE
+                && dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL) {
+            return 4;
+        }
+        return resolveHardcodedWindowSlots(signedWindowType);
     }
 
     private static int resolveHardcodedWindowSlots(int signedWindowType) {
@@ -2468,11 +2594,14 @@ public final class PacketTranslator {
         };
     }
 
-    private static byte[] translateContainerCloseOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateContainerCloseOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        if (state != null && payload.length >= 1) {
+            state.removeContainerWindow(payload[0] & 0xFF);
+        }
         return payload;
     }
 
-    private static OutboundResult translateContainerSetSlotOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetSlotOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET & 0xFF);
         if (legacyId == PacketIdMapper.UNMAPPED) {
             return OutboundResult.drop(false);
@@ -2484,6 +2613,15 @@ public final class PacketTranslator {
         }
         int slot = in.readVarInt();
         int hotbar = in.readVarInt();
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro
+        // InventoryType.java:15: 1 INPUT + 3 POTION): el slot 4 (Blaze Powder fuel de Nukkit-MOT,
+        // BrewingInventory.java:26-31) se sale del GUI del cliente y lo crashea -> se suprime.
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL
+                && state != null
+                && state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                && slot >= 4) {
+            return OutboundResult.drop(false);
+        }
         LegacyStream.LegacySlot item = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
         int selectSlot = in.remaining() > 0 ? in.readByte() : 0;
 
@@ -2504,19 +2642,46 @@ public final class PacketTranslator {
         return OutboundResult.forward(out.toByteArray());
     }
 
-    private static byte[] translateContainerSetDataOutbound(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetDataOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return OutboundResult.drop(false);
+        }
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo conoce la propiedad 0 (BREW_TIME):
+        // Nukkit-Retro BlockEntityBrewingStand.java:190-192 solo envia property=0, y las propiedades
+        // de fuel 1 (FUEL_AMOUNT) y 2 (FUEL_TOTAL) de Nukkit-MOT (BlockEntityBrewingStand.java:352-368
+        // sendFuel, Multiversion-014 ContainerSetDataPacket.php:46-48) son de 1.1+ y crashean al
+        // cliente pre-1.1 al indexar fuera del arreglo de datos de la ventana. El FURNACE (tipo 2)
+        // conserva sus propiedades 0 y 1 (Nukkit-Retro BlockEntityFurnace.java:264-274).
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL && state != null && payload.length >= 2) {
+            try {
+                LegacyStream peek = LegacyStream.reader(payload);
+                int windowId = peek.readByte();
+                int property = peek.readVarInt();
+                if (state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                        && (property == 1 || property == 2)) {
+                    return OutboundResult.drop(false);
+                }
+            } catch (RuntimeException ignored) {
+                // Payload truncado: continuar con la traduccion normal
+            }
+        }
         if (!dst.isBefore90()) {
-            return payload;
+            byte[] passthrough = new byte[1 + payload.length];
+            passthrough[0] = (byte) (legacyId & 0xFF);
+            System.arraycopy(payload, 0, passthrough, 1, payload.length);
+            return OutboundResult.forward(passthrough);
         }
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(8);
+        out.writeByte(legacyId & 0xFF);
         out.writeByte(in.readByte());
         out.writeShortBE(in.readVarInt());
         out.writeShortBE(in.readVarInt());
-        return out.toByteArray();
+        return OutboundResult.forward(out.toByteArray());
     }
 
-    private static OutboundResult translateContainerSetContentOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetContentOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         if (legacyId == PacketIdMapper.UNMAPPED) {
             return OutboundResult.drop(false);
@@ -2526,7 +2691,10 @@ public final class PacketTranslator {
         if ((dst.isBefore110() && windowId == 119) || windowId == 124 || windowId >= 122) {
             return OutboundResult.drop(false);
         }
-        long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): en v113 (< v1_2_0)
+        // el eid viaja como UnsignedVarInt de 32 bits (ff ff ff ff 0f para -1), no como VarLong zigzag:
+        // leerlo con readV113EntityUniqueId conserva el -1 y evita escribir -2147483648 en 110..112.
+        long eid = readV113EntityUniqueId(in);
         int count = in.readUnsignedVarInt();
         boolean isCreative = (windowId == SPECIAL_CREATIVE_WINDOW);
 
@@ -2549,12 +2717,31 @@ public final class PacketTranslator {
                 throw malformed;
             }
         }
-        if (isCreative && dst.isBefore80()) {
-            mappedSlots = LegacyContentMapper.mergeCreativeUnionForPre80(mappedSlots);
-        }
-        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory, pero 0.15.x solo soporta 36 slots en windowId=0
-        if (windowId == 0 && dst.isBefore90() && mappedSlots.size() > 36) {
+        // Creativo 0.14.x (< 80): FILTRADO DINAMICO de la lista v113 de Nukkit-MOT. mapSlotOutbound
+        // (creativeMode=true) conserva los bloques/items/spawn eggs validos en 0.14.x en el orden
+        // upstream (incluye items custom con NBT saneado y libros encantados con encantamientos
+        // <= 24) y elimina los de 0.15.0+ (Lead, Name Tag, Fire Charge, Carrot on a Stick, Horse
+        // Armors, Mutton, Saddle, barcas de madera, puertas 427..431, Tipped Arrows, Observer,
+        // pistones y Spawn Eggs de mobs 0.15+: Horse/Donkey/Mule/Stray/Husk/etc.) que crashean la
+        // pestana creativa del cliente 0.14. Referencias: Nukkit-Retro ProtocolInfo.java:115-119
+        // (todo 0.14.x = pool creativo 60), creativeitems60.json, Multiversion-014 creative_items/81.
+        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory: 0.14.x los necesita COMPLETOS
+        // (Nukkit-Retro PlayerInventory.java:392-420 "PE is stupid and shows 9 less slots than you send
+        // it"; VeoZax BaseInventory.php:327-359 anade 9 airs), mientras que 0.15.x solo soporta 36 en
+        // windowId=0 (recorte historico intacto para 80..89).
+        if (windowId == 0 && !dst.isBefore80() && dst.isBefore90() && mappedSlots.size() > 36) {
             mappedSlots = new ArrayList<>(mappedSlots.subList(0, 36));
+        }
+
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro
+        // InventoryType.java:15: 1 INPUT + 3 POTION). Nukkit-MOT envia 5 (el slot 4 es Blaze Powder
+        // fuel, BrewingInventory.java:26-31): recortar a 4 evita escribir el indice 4 fuera del
+        // GUI del cliente 0.14-1.0.x y crashearlo (el SetSlot de fuel se suprime en su propio traductor).
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL
+                && state != null
+                && state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                && mappedSlots.size() > 4) {
+            mappedSlots = new ArrayList<>(mappedSlots.subList(0, 4));
         }
 
         int hotbarCount = in.remaining() > 0 ? Math.min(36, in.readUnsignedVarInt()) : 0;
