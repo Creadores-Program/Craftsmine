@@ -26,6 +26,13 @@ public final class PacketTranslator {
 
     private static final int SPECIAL_CREATIVE_WINDOW = 0x79;
 
+    /**
+     * Tipo de ventana del Brewing Stand en el alambre (identico en 0.14.x y v113):
+     * Nukkit-Retro InventoryType.java:15 BREWING_STAND(..., 4) y Nukkit-MOT
+     * InventoryType.java:19 BREWING_STAND(..., 4); Multiversion-014 WindowTypes::BREWING_STAND = 4.
+     */
+    private static final int BREWING_STAND_WINDOW_TYPE = 4;
+
     /** TYPE_SYSTEM en el alambre legado 80..112: valor 5 de la tabla PROTOCOL_81 de MySoft
      *  (TextPacketTypeIds.php). Esa tabla rige todo 81..132 porque MultiversionEnums elige la
      *  primera tabla con clave menor o igual al protocolo destino (la siguiente es PROTOCOL_133). */
@@ -127,13 +134,26 @@ public final class PacketTranslator {
         if (rawPacket == null || rawPacket.length == 0) {
             return InboundResult.drop();
         }
-        int legacyId = rawPacket[0] & 0xFF;
+        // 0.14.x (41-70): el cliente antepone el byte de wrapper 0x8e a CADA sub-paquete dentro del
+        // BatchPacket 0x92 (el mismo byte que usa como cabecera de frame RakNet). Nukkit-Retro lo
+        // consume en Network.processBatch con "is014orLater = (buf[0] & 0xff) == 0x8e && buf.length >= 2"
+        // -> dataOffset=2, packetId=buf[1] (Network.java:218-227) y VeoZax lee el pid en pktBuf[1] con el
+        // stream arrancando en offset 2 (Legacy014BatchDecoder.php:84-86). Sin consumirlo, el pid se leia
+        // como 0x8e (no mapeado en PacketIdMapper.initV014, tabla 0x8f..0xcb) y TODO el inbound post-login
+        // del cliente 0.14 se descartaba: el servidor nunca veia el MovePlayerPacket (0x9d) y el jugador
+        // quedaba congelado para el servidor. 0x8e no es un pid valido 0.14, por lo que la deteccion es
+        // inequivoca y los sub-paquetes sin wrapper (VeoZax RakLibInterface.php:186-188) siguen funcionando.
+        int pidOffset = 1;
+        if (source.isBefore80() && (rawPacket[0] & 0xFF) == 0x8e && rawPacket.length >= 2) {
+            pidOffset = 2;
+        }
+        int legacyId = rawPacket[pidOffset - 1] & 0xFF;
         int v113Id = PacketIdMapper.toV113(source, legacyId);
         if (v113Id == PacketIdMapper.UNMAPPED) {
             return InboundResult.drop();
         }
 
-        byte[] payload = java.util.Arrays.copyOfRange(rawPacket, 1, rawPacket.length);
+        byte[] payload = java.util.Arrays.copyOfRange(rawPacket, pidOffset, rawPacket.length);
 
         // En 0.15.x (< 90), los comandos "/" y "./" se envian en TextPacket tipo CHAT -> CommandStepPacket_v113 (0x4f)
         if ((v113Id & 0xFF) == 0x09 && source.isBefore90()) {
@@ -148,6 +168,35 @@ public final class PacketTranslator {
             return InboundResult.forward(buildPre90RespawnActionPacket(state));
         }
 
+        // En 0.14.x (< 80), MovePlayerPacket debe alinear eid con StartGamePacket y evitar VarLong > 32-bit o payloads cortos en P113
+        if ((v113Id & 0xFF) == 0x13 && source.isBefore80()) {
+            return translateMovePlayerInbound014Result(payload, state);
+        }
+
+        // En 0.14.x (< 80), PlayerActionPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit en P113),
+        // aceptar payloads de 28/22 bytes o cortos sin EOF y mapear actionId hacia v113.
+        if ((v113Id & 0xFF) == 0x24 && source.isBefore80()) {
+            return translatePlayerActionInbound014Result(payload, state);
+        }
+
+        // En 0.14.x (< 80), MobArmorEquipmentPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y decodificar los 4 slots (incluyendo formato corto de 16/17B y formato completo con daño/NBT) sin EOF.
+        if ((v113Id & 0xFF) == 0x20 && source.isBefore80()) {
+            return translateMobArmorInbound014Result(payload, state);
+        }
+
+        // En 0.14.x (< 80), MobEquipmentPacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y decodificar payloads de 18B (con item/windowId/nbt) y variantes cortas sin EOF.
+        if ((v113Id & 0xFF) == 0x1f && source.isBefore80()) {
+            return translateMobEquipmentInbound014Result(payload, state);
+        }
+
+        // En 0.14.x (< 80), AnimatePacket debe alinear eid con StartGamePacket (evitando VarLong > 32-bit)
+        // y aceptar payloads estandar (9B) y extendidos (12..15B) sin EOF.
+        if ((v113Id & 0xFF) == 0x2c && source.isBefore80()) {
+            return translateAnimateInbound014Result(payload, state);
+        }
+
         byte[] translatedPayload = switch (v113Id & 0xFF) {
             case 0x09 -> translateTextInbound(payload, source);
             case 0x13 -> translateMovePlayerInbound(payload, source);
@@ -160,7 +209,7 @@ public final class PacketTranslator {
             case 0x2c -> translateAnimateInbound(payload, source);
             case 0x2d -> translateRespawnInbound(payload, source);
             case 0x2e -> translateDropItemInbound(payload, source);
-            case 0x31 -> translateContainerCloseInbound(payload, source);
+            case 0x31 -> translateContainerCloseInbound(payload, source, state);
             case 0x32 -> translateContainerSetSlotInbound(payload, source);
             case 0x36 -> translateCraftingEventInbound(payload, source);
             case 0x37 -> translateAdventureSettingsInbound(payload, source);
@@ -235,10 +284,13 @@ public final class PacketTranslator {
                 return LegacyContentMapper.translateEntityEventOutbound(payload, target, spawnInfo);
             }
             case 0x1d -> {
-                return translateMobEffectOutboundResult(payload, target);
+                return translateMobEffectOutboundResult(payload, target, state);
             }
             case 0x29 -> {
                 return translateSetEntityLinkOutbound(payload, target);
+            }
+            case 0x30 -> {
+                return translateContainerOpenOutboundResult(payload, target, state);
             }
             case 0x31 -> {
                 // Evita reenviar inventarios modernos mal mapeados a 0x31 como ContainerClosePacket (1 byte)
@@ -247,10 +299,15 @@ public final class PacketTranslator {
                 }
             }
             case 0x32 -> {
-                return translateContainerSetSlotOutboundResult(payload, target);
+                return translateContainerSetSlotOutboundResult(payload, target, state);
+            }
+            case 0x33 -> {
+                // SetData de fuel del Brewing Stand (propiedades 1/2) se suprime < 113: sube al switch
+                // superior porque necesita estado de sesion (tipo de ventana) y puede suprimirse.
+                return translateContainerSetDataOutbound(payload, target, state);
             }
             case 0x34 -> {
-                return translateContainerSetContentOutboundResult(payload, target);
+                return translateContainerSetContentOutboundResult(payload, target, state);
             }
             case 0x38 -> {
                 return translateBlockEntityDataOutbound(payload, target);
@@ -281,25 +338,25 @@ public final class PacketTranslator {
             // 0x0e (RemoveEntity) y 0x11 (TakeItemEntity) se manejan en el switch superior
             // con traduccion completa (pid + payload) via OutboundResult
             case 0x12 -> translateMoveEntityOutbound(payload, target);
-            case 0x13 -> translateMovePlayerOutbound(payload, target);
+            case 0x13 -> translateMovePlayerOutbound(payload, target, state);
             case 0x16 -> translateUpdateBlockOutbound(payload, target);
             case 0x17 -> translateAddPaintingOutbound(payload, target);
             case 0x18 -> translateExplodeOutbound(payload, target);
             case 0x1b -> translateBlockEventOutbound(payload, target);
             case 0x1e -> translateUpdateAttributesOutbound(payload, target);
-            case 0x1f -> translateMobEquipmentOutbound(payload, target);
-            case 0x20 -> translateMobArmorOutbound(payload, target);
-            case 0x24 -> translatePlayerActionOutbound(payload, target);
+            case 0x1f -> translateMobEquipmentOutbound(payload, target, state);
+            case 0x20 -> translateMobArmorOutbound(payload, target, state);
+            case 0x24 -> translatePlayerActionOutbound(payload, target, state);
             case 0x26 -> translateHurtArmorOutbound(payload, target);
             case 0x27 -> translateSetEntityDataOutbound(payload, target, state);
             case 0x28 -> translateSetEntityMotionOutbound(payload, target);
             case 0x2a -> translateSetHealthOutbound(payload, target);
             case 0x2b -> translateSetSpawnPositionOutbound(payload, target);
-            case 0x2c -> translateAnimateOutbound(payload, target);
+            case 0x2c -> translateAnimateOutbound(payload, target, state);
             case 0x2d -> translateRespawnOutbound(payload, target);
-            case 0x30 -> translateContainerOpenOutbound(payload, target);
-            case 0x31 -> translateContainerCloseOutbound(payload, target);
-            case 0x33 -> translateContainerSetDataOutbound(payload, target);
+            // 0x30 (ContainerOpen) se maneja en el switch superior con traduccion completa
+            // (pid + payload) via OutboundResult: sanitizacion de tipo de ventana y slots reales 0.14.x.
+            case 0x31 -> translateContainerCloseOutbound(payload, target, state);
             case 0x35 -> translateCraftingDataOutbound(payload, target);
             case 0x37 -> translateAdventureSettingsOutbound(payload, target);
             case 0x3a -> ChunkTranslator.translateOutbound(payload, target);
@@ -469,6 +526,62 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static InboundResult translateMovePlayerInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 32) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int rawMode = payload.length >= 33 ? (payload[32] & 0xFF) : 0;
+        int mode = switch (rawMode) {
+            case 0 -> 0; // MODE_NORMAL
+            case 1 -> 1; // MODE_RESET
+            case 2 -> 3; // 0.14 MODE_ROTATION (2) -> v113 MODE_PITCH (3)
+            default -> 0; // nunca emitir MODE_TELEPORT (2) sin teleportCause/teleportItem
+        };
+        boolean onGround = payload.length >= 34 && payload[33] != 0;
+
+        int eidLen = 1;
+        long tmp = eid;
+        while ((tmp & ~0x7FL) != 0L) {
+            eidLen++;
+            tmp >>>= 7;
+        }
+
+        byte[] out = new byte[28 + eidLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOVE_PLAYER_PACKET;
+        tmp = eid;
+        while ((tmp & ~0x7FL) != 0L) {
+            out[p++] = (byte) ((tmp & 0x7FL) | 0x80L);
+            tmp >>>= 7;
+        }
+        out[p++] = (byte) (tmp & 0x7FL);
+
+        // x, y, z (BE -> LE)
+        writeIntLE(out, p, readIntBE(payload, 8));
+        writeIntLE(out, p + 4, readIntBE(payload, 12));
+        writeIntLE(out, p + 8, readIntBE(payload, 16));
+        // v113 ordena pitch, yaw, headYaw (0.14 ordena yaw[20], headYaw[24], pitch[28])
+        writeIntLE(out, p + 12, readIntBE(payload, 28));
+        writeIntLE(out, p + 16, readIntBE(payload, 20));
+        writeIntLE(out, p + 20, readIntBE(payload, 24));
+        p += 24;
+        out[p++] = (byte) mode;
+        out[p++] = (byte) (onGround ? 1 : 0);
+        out[p] = 0; // ridingEid = 0
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translateMovePlayerInbound(byte[] payload, LegacyProtocol src) {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(64);
@@ -560,6 +673,70 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static InboundResult translatePlayerActionInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 12) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int rawAction = readIntBE(payload, 8);
+        int action = rawAction == 13 ? 14 : rawAction; // 0.14 ACTION_DIMENSION_CHANGE (13) -> v113 ACK (14)
+
+        int x;
+        int y;
+        int z;
+        int face;
+        if (payload.length >= 28) {
+            x = readIntBE(payload, 12);
+            y = readIntBE(payload, 16);
+            z = readIntBE(payload, 20);
+            face = readIntBE(payload, 24);
+        } else if (payload.length == 22) {
+            x = readIntBE(payload, 12);
+            y = payload[16] & 0xFF;
+            z = readIntBE(payload, 17);
+            face = (byte) payload[21];
+        } else {
+            x = payload.length >= 16 ? readIntBE(payload, 12) : 0;
+            y = payload.length >= 20 ? readIntBE(payload, 16) : (payload.length >= 17 ? (payload[16] & 0xFF) : 0);
+            z = payload.length >= 24 ? readIntBE(payload, 20) : 0;
+            face = payload.length >= 25 ? (byte) payload[24] : 0;
+        }
+
+        int zigAction = (action << 1) ^ (action >> 31);
+        int zigX = (x << 1) ^ (x >> 31);
+        int zigZ = (z << 1) ^ (z >> 31);
+        int zigFace = (face << 1) ^ (face >> 31);
+
+        int totalLen = 1
+                + unsignedVarLongSize(eid)
+                + unsignedVarIntSize(zigAction)
+                + unsignedVarIntSize(zigX)
+                + unsignedVarIntSize(y)
+                + unsignedVarIntSize(zigZ)
+                + unsignedVarIntSize(zigFace);
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.PLAYER_ACTION_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        p = writeUnsignedVarIntTo(out, p, zigAction);
+        p = writeUnsignedVarIntTo(out, p, zigX);
+        p = writeUnsignedVarIntTo(out, p, y);
+        p = writeUnsignedVarIntTo(out, p, zigZ);
+        writeUnsignedVarIntTo(out, p, zigFace);
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translatePlayerActionInbound(byte[] payload, LegacyProtocol src) {
         if (!src.isBefore90() && !src.isBefore92()) {
             return payload;
@@ -578,7 +755,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translatePlayerActionOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translatePlayerActionOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         // Espejo exacto del inbound: < 90 usa Long + IntBE x5 (Nukkit-Retro PlayerActionPacket.java:49-56;
         // MySoft PlayerActionPacket.php:107-109,115-118); 90..91 usan VarLong/VarInt con Y como byte
         // (MySoft NetworkBinaryStream.php:1120-1128, umbral PROTOCOL_92 para Y UnsignedVarInt);
@@ -588,12 +765,27 @@ public final class PacketTranslator {
             return payload;
         }
         LegacyStream in = LegacyStream.reader(payload);
-        LegacyStream out = LegacyStream.writer(32);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         int action = in.readVarInt();
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
         int face = in.readVarInt();
 
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            int wireAction = action == 14 ? 13 : action;
+            byte[] out = new byte[28];
+            writeLongBE(out, 0, wireEid);
+            writeIntBE(out, 8, wireAction);
+            writeIntBE(out, 12, bp[0]);
+            writeIntBE(out, 16, bp[1]);
+            writeIntBE(out, 20, bp[2]);
+            writeIntBE(out, 24, face);
+            return out;
+        }
+
+        LegacyStream out = LegacyStream.writer(32);
         out.writeEntityRuntimeId(dst, eid);
         if (dst.isBefore90()) {
             out.writeIntBE(action);
@@ -618,6 +810,72 @@ public final class PacketTranslator {
         out.writeByte(action);
         out.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, target);
         return out.toByteArray();
+    }
+
+    private static long normalize014InboundEid(long eid, LegacySessionState state) {
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                return playerId;
+            }
+            return eid;
+        }
+        if (eid < 0L || eid > 0xFFFFFFFFL) {
+            return eid & 0xFFFFFFFFL;
+        }
+        return eid;
+    }
+
+    private static InboundResult translateAnimateInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 9) {
+            return InboundResult.drop();
+        }
+        int action;
+        long eid;
+        int rowOff;
+        if (payload.length >= 12
+                && payload[0] == 0
+                && payload[1] == 0
+                && payload[2] == 0
+                && (payload[3] & 0xFF) != 0
+                && (payload[3] & 0xFF) <= 130) {
+            action = payload[3] & 0xFF;
+            eid = readLongBE(payload, 4);
+            rowOff = 12;
+        } else {
+            action = payload[0] & 0xFF;
+            eid = readLongBE(payload, 1);
+            rowOff = 9;
+        }
+        eid = normalize014InboundEid(eid, state);
+
+        int zigAction = (action << 1) ^ (action >> 31);
+        boolean hasRowingTime = (action == 128 || action == 129);
+        int totalLen = 1
+                + unsignedVarIntSize(zigAction)
+                + unsignedVarLongSize(eid)
+                + (hasRowingTime ? 4 : 0);
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.ANIMATE_PACKET;
+        p = writeUnsignedVarIntTo(out, p, zigAction);
+        p = writeUnsignedVarLongTo(out, p, eid);
+        if (hasRowingTime) {
+            if (payload.length >= rowOff + 4) {
+                out[p++] = payload[rowOff + 3];
+                out[p++] = payload[rowOff + 2];
+                out[p++] = payload[rowOff + 1];
+                out[p] = payload[rowOff];
+            } else {
+                out[p++] = 0;
+                out[p++] = 0;
+                out[p++] = 0;
+                out[p] = 0;
+            }
+        }
+        return InboundResult.forward(out);
     }
 
     private static byte[] translateAnimateInbound(byte[] payload, LegacyProtocol src) {
@@ -654,6 +912,121 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static InboundResult translateMobEquipmentInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 10) {
+            return InboundResult.drop();
+        }
+        long eid = normalize014InboundEid(readLongBE(payload, 0), state);
+        int len = payload.length;
+        int id = (short) (((payload[8] & 0xFF) << 8) | (payload[9] & 0xFF));
+        int count = 0;
+        int meta = 0;
+        int nbtOff = 0;
+        int nbtLen = 0;
+        int invSlot = 0;
+        int hotbarSlot = 0;
+        int windowId = 0;
+
+        if (id <= 0) {
+            id = 0;
+            if (len >= 17
+                    && payload[10] == 0
+                    && payload[11] == 0
+                    && payload[12] == 0
+                    && payload[13] == 0
+                    && payload[14] == 0) {
+                invSlot = payload[15] & 0xFF;
+                hotbarSlot = payload[16] & 0xFF;
+                windowId = len >= 18 ? (payload[17] & 0xFF) : 0;
+            } else if (len >= 12) {
+                invSlot = payload[10] & 0xFF;
+                hotbarSlot = payload[11] & 0xFF;
+                windowId = len == 13 ? (payload[12] & 0xFF) : 0;
+            } else {
+                invSlot = len == 11 ? (payload[10] & 0xFF) : 0;
+                hotbarSlot = invSlot;
+            }
+        } else if (len >= 17) {
+            count = payload[10] & 0xFF;
+            if (count == 0) {
+                count = 1;
+            }
+            meta = (short) (((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF));
+            int rawNbtLen = (payload[13] & 0xFF) | ((payload[14] & 0xFF) << 8);
+            if (rawNbtLen >= 0 && rawNbtLen < 32767 && 15 + rawNbtLen + 2 <= len) {
+                nbtOff = 15;
+                nbtLen = rawNbtLen;
+                invSlot = payload[15 + nbtLen] & 0xFF;
+                hotbarSlot = payload[16 + nbtLen] & 0xFF;
+                windowId = (17 + nbtLen < len) ? (payload[17 + nbtLen] & 0xFF) : 0;
+            } else {
+                nbtLen = 0;
+                invSlot = payload[len - 2] & 0xFF;
+                hotbarSlot = payload[len - 1] & 0xFF;
+            }
+        } else if (len >= 15) {
+            count = payload[10] & 0xFF;
+            if (count == 0) {
+                count = 1;
+            }
+            meta = (short) (((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF));
+            invSlot = payload[13] & 0xFF;
+            hotbarSlot = payload[14] & 0xFF;
+            windowId = len == 16 ? (payload[15] & 0xFF) : 0;
+        } else if (len == 14) {
+            count = 1;
+            meta = (short) (((payload[10] & 0xFF) << 8) | (payload[11] & 0xFF));
+            invSlot = payload[12] & 0xFF;
+            hotbarSlot = payload[13] & 0xFF;
+        } else if (len >= 12) {
+            count = 1;
+            invSlot = payload[10] & 0xFF;
+            hotbarSlot = payload[11] & 0xFF;
+            windowId = len == 13 ? (payload[12] & 0xFF) : 0;
+        } else {
+            count = 1;
+            invSlot = len == 11 ? (payload[10] & 0xFF) : 0;
+            hotbarSlot = invSlot;
+        }
+
+        int zigId = 0;
+        int zigAux = 0;
+        int slotSize;
+        if (id <= 0) {
+            slotSize = 1;
+        } else {
+            zigId = (id << 1) ^ (id >> 31);
+            int encodedMeta = meta < 0 ? 0x7FFF : (meta & 0x7FFF);
+            int aux = (encodedMeta << 8) | (count & 0xFF);
+            zigAux = (aux << 1) ^ (aux >> 31);
+            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLen;
+        }
+
+        int totalLen = 1 + unsignedVarLongSize(eid) + slotSize + 3;
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOB_EQUIPMENT_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        if (id <= 0) {
+            out[p++] = 0;
+        } else {
+            p = writeUnsignedVarIntTo(out, p, zigId);
+            p = writeUnsignedVarIntTo(out, p, zigAux);
+            out[p++] = (byte) (nbtLen & 0xFF);
+            out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
+            if (nbtLen > 0) {
+                System.arraycopy(payload, nbtOff, out, p, nbtLen);
+                p += nbtLen;
+            }
+            out[p++] = 0; // canPlaceOn count
+            out[p++] = 0; // canDestroy count
+        }
+        out[p++] = (byte) (invSlot & 0xFF);
+        out[p++] = (byte) (hotbarSlot & 0xFF);
+        out[p] = (byte) (windowId & 0xFF);
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translateMobEquipmentInbound(byte[] payload, LegacyProtocol src) {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(32);
@@ -671,6 +1044,112 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    private static InboundResult translateMobArmorInbound014Result(byte[] payload, LegacySessionState state) {
+        if (payload == null || payload.length < 8) {
+            return InboundResult.drop();
+        }
+        long eid = readLongBE(payload, 0);
+        if (state != null && state.getPlayerEntityId() > 0) {
+            long playerId = state.getPlayerEntityId();
+            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
+            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+                eid = playerId;
+            }
+        } else if (eid < 0L || eid > 0xFFFFFFFFL) {
+            eid &= 0xFFFFFFFFL;
+        }
+
+        int[] slotIds = new int[4];
+        int[] slotCounts = new int[4];
+        int[] slotMetas = new int[4];
+        int[] nbtOffs = new int[4];
+        int[] nbtLens = new int[4];
+
+        int len = payload.length;
+        int off = 8;
+        // Con eid (8B) + 1 item completo (minimo 7B) + 3 vacios (6B), un payload estandar con armadura mide >= 21B.
+        // Payloads de 16..20B (17B con ID 0xA8 o cortos de 4 shorts) solo pueden contener 4 slots de 2 bytes cada uno.
+        boolean compactShortsOnly = len < 21;
+        for (int i = 0; i < 4; i++) {
+            if (off + 2 > len) {
+                break;
+            }
+            int id = (short) (((payload[off] & 0xFF) << 8) | (payload[off + 1] & 0xFF));
+            off += 2;
+            if (id <= 0) {
+                continue;
+            }
+            if (compactShortsOnly || off + 5 > len) {
+                slotIds[i] = id;
+                slotCounts[i] = 1;
+                slotMetas[i] = 0;
+                if (!compactShortsOnly) {
+                    off = len;
+                    break;
+                }
+                continue;
+            }
+            int count = payload[off++] & 0xFF;
+            int meta = (short) (((payload[off] & 0xFF) << 8) | (payload[off + 1] & 0xFF));
+            off += 2;
+            int nbtLen = (payload[off] & 0xFF) | ((payload[off + 1] & 0xFF) << 8);
+            off += 2;
+
+            slotIds[i] = id;
+            slotCounts[i] = count == 0 ? 1 : count;
+            slotMetas[i] = meta;
+            if (nbtLen > 0) {
+                if (nbtLen < 32767 && nbtLen <= len - off) {
+                    nbtOffs[i] = off;
+                    nbtLens[i] = nbtLen;
+                    off += nbtLen;
+                } else {
+                    off = len;
+                }
+            }
+        }
+
+        int totalLen = 1 + unsignedVarLongSize(eid);
+        for (int i = 0; i < 4; i++) {
+            if (slotIds[i] <= 0) {
+                totalLen += 1;
+            } else {
+                int zigId = (slotIds[i] << 1) ^ (slotIds[i] >> 31);
+                int encodedMeta = slotMetas[i] < 0 ? 0x7FFF : (slotMetas[i] & 0x7FFF);
+                int aux = (encodedMeta << 8) | (slotCounts[i] & 0xFF);
+                int zigAux = (aux << 1) ^ (aux >> 31);
+                totalLen += unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLens[i];
+            }
+        }
+
+        byte[] out = new byte[totalLen];
+        int p = 0;
+        out[p++] = ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET;
+        p = writeUnsignedVarLongTo(out, p, eid);
+        for (int i = 0; i < 4; i++) {
+            if (slotIds[i] <= 0) {
+                out[p++] = 0;
+            } else {
+                int zigId = (slotIds[i] << 1) ^ (slotIds[i] >> 31);
+                int encodedMeta = slotMetas[i] < 0 ? 0x7FFF : (slotMetas[i] & 0x7FFF);
+                int aux = (encodedMeta << 8) | (slotCounts[i] & 0xFF);
+                int zigAux = (aux << 1) ^ (aux >> 31);
+                p = writeUnsignedVarIntTo(out, p, zigId);
+                p = writeUnsignedVarIntTo(out, p, zigAux);
+                int nbtLen = nbtLens[i];
+                out[p++] = (byte) (nbtLen & 0xFF);
+                out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
+                if (nbtLen > 0) {
+                    System.arraycopy(payload, nbtOffs[i], out, p, nbtLen);
+                    p += nbtLen;
+                }
+                out[p++] = 0; // canPlaceOn count
+                out[p++] = 0; // canDestroy count
+            }
+        }
+        return InboundResult.forward(out);
+    }
+
     private static byte[] translateMobArmorInbound(byte[] payload, LegacyProtocol src) {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(64);
@@ -682,7 +1161,12 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateContainerCloseInbound(byte[] payload, LegacyProtocol src) {
+    private static byte[] translateContainerCloseInbound(byte[] payload, LegacyProtocol src, LegacySessionState state) {
+        // El cliente cierra la ventana: liberar el tipo rastreado (el windowId puede reutilizarse
+        // para otro contenedor despues de removeWindow y un tipo obsoleto filtraria SetData/SetSlot).
+        if (state != null && payload.length >= 1) {
+            state.removeContainerWindow(payload[0] & 0xFF);
+        }
         return payload;
     }
 
@@ -1013,6 +1497,29 @@ public final class PacketTranslator {
         int safeDim = clampDimension(dimension, dst);
 
         LegacyStream out = LegacyStream.writer(256);
+        if (dst.isBefore80()) {
+            out.writeIntBE(seed);
+            out.writeByte(safeDim);
+            out.writeIntBE(generator);
+            out.writeIntBE(worldGamemode);
+            out.writeLongBE(entityUniqueId);
+            out.writeIntBE(spawn[0]);
+            out.writeIntBE(spawn[1]);
+            out.writeIntBE(spawn[2]);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+
+            if (dst.getProtocol() < 45) {
+                // Nukkit-Retro StartGamePacket: isBefore0140 termina con un byte.
+                out.writeByte(0);
+            } else {
+                // Formato 0.14.x: b1=true, b2=true, b3=false y unknownstr vacío.
+                out.writeBoolean(true);
+                out.writeBoolean(true);
+                out.writeBoolean(false);
+                out.writeString(dst, "");
+            }
+             return out.toByteArray();
+        }
         if (dst.isBefore90()) {
             out.writeIntBE(seed);
             out.writeByte(safeDim);
@@ -1150,6 +1657,22 @@ public final class PacketTranslator {
 
         LegacyStream out = LegacyStream.writer(128);
         out.writeByte(legacyId & 0xFF);
+        if (dst.isBefore80()) {
+            // Layout exacto 0.14.x (protocolos < v0_15_4=82; Nukkit-Retro AddEntityPacket.java:40-56 y
+            // test Legacy014PacketTest.addEntityShouldUseClassic014Layout byte-a-byte):
+            // entityRuntimeId longBE + type intBE + pos/motion floatBE + yaw/pitch floatBE EN GRADOS
+            // (el v113 viaja escalado *256/360, Nukkit-MOT AddEntityPacket.java:225-226) + metadata
+            // legacy + links shortBE(0), SIN el int de "modificadores" que solo aparece desde 0.15.4.
+            out.writeEntityRuntimeId(dst, eidRuntime);
+            out.writeIntBE(mappedType);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+            out.writeVector3(dst, motion[0], motion[1], motion[2]);
+            out.writeFloatBE(yaw * (360.0f / 256.0f));
+            out.writeFloatBE(pitch * (360.0f / 256.0f));
+            out.writeBytes(meta);
+            out.writeShortBE(0);
+            return OutboundResult.forward(out.toByteArray());
+        }
         if (dst.isBefore90()) {
             // Formato AddActorPacket < 90 (MySoft lines 189-231):
             // entityRuntimeId + intBE(type) + pos BE + motion BE + yaw BE + pitch BE + modifiers(intBE 0) + meta + links(shortBE 0)
@@ -1319,7 +1842,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMovePlayerOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMovePlayerOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         float[] pos = in.readVector3(LegacyProtocol.PROTOCOL_113);
@@ -1336,6 +1859,31 @@ public final class PacketTranslator {
             teleportItem = in.readIntLE();
         }
 
+        if (dst.isBefore80()) {
+            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
+            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT). Para el jugador local, MovePlayerPacket (0x9d)
+            // debe usar ese mismo eid y MODE_RESET (1) al corregir/teletransportar posicion.
+            boolean isLocalPlayer = state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId();
+            long wireEid = isLocalPlayer ? ((eid >>> 1) ^ -(eid & 1L)) : eid;
+            int wireMode = switch (mode) {
+                case 0 -> isLocalPlayer ? 1 : 0;
+                case 1, 2 -> 1; // MODE_RESET (1) / v113 MODE_TELEPORT (2) -> 0.14 MODE_RESET (1)
+                case 3 -> 2;    // v113 MODE_PITCH (3) -> 0.14 MODE_ROTATION (2)
+                default -> 0;
+            };
+            byte[] out = new byte[34];
+            writeLongBE(out, 0, wireEid);
+            writeFloatBE(out, 8, pos[0]);
+            writeFloatBE(out, 12, pos[1]);
+            writeFloatBE(out, 16, pos[2]);
+            writeFloatBE(out, 20, yaw);
+            writeFloatBE(out, 24, headYaw);
+            writeFloatBE(out, 28, pitch);
+            out[32] = (byte) wireMode;
+            out[33] = (byte) (onGround ? 1 : 0);
+            return out;
+        }
+
         LegacyStream out = LegacyStream.writer(56);
         out.writeEntityRuntimeId(dst, eid);
         out.writeVector3(dst, pos[0], pos[1], pos[2]);
@@ -1348,12 +1896,7 @@ public final class PacketTranslator {
             out.writeFloatLE(yaw);
             out.writeFloatLE(headYaw);
         }
-        int wireMode = dst.isBefore80() ? switch (mode) {
-            case 2 -> 1; // TELEPORT -> MODE_RESET (0.14.x)
-            case 3 -> 2; // PITCH -> MODE_ROTATION (0.14.x)
-            default -> mode;
-        } : mode;
-        out.writeByte(wireMode);
+        out.writeByte(mode);
         out.writeBoolean(onGround);
         if (!dst.isBefore110()) {
             out.writeEntityRuntimeId(dst, ridingEid);
@@ -1363,6 +1906,93 @@ public final class PacketTranslator {
             }
         }
         return out.toByteArray();
+    }
+
+    private static long readLongBE(byte[] buf, int off) {
+        return ((long) (buf[off] & 0xFF) << 56)
+                | ((long) (buf[off + 1] & 0xFF) << 48)
+                | ((long) (buf[off + 2] & 0xFF) << 40)
+                | ((long) (buf[off + 3] & 0xFF) << 32)
+                | ((long) (buf[off + 4] & 0xFF) << 24)
+                | ((long) (buf[off + 5] & 0xFF) << 16)
+                | ((long) (buf[off + 6] & 0xFF) << 8)
+                | (long) (buf[off + 7] & 0xFF);
+    }
+
+    private static int readIntBE(byte[] buf, int off) {
+        return ((buf[off] & 0xFF) << 24)
+                | ((buf[off + 1] & 0xFF) << 16)
+                | ((buf[off + 2] & 0xFF) << 8)
+                | (buf[off + 3] & 0xFF);
+    }
+
+    private static void writeLongBE(byte[] buf, int off, long v) {
+        buf[off] = (byte) (v >>> 56);
+        buf[off + 1] = (byte) (v >>> 48);
+        buf[off + 2] = (byte) (v >>> 40);
+        buf[off + 3] = (byte) (v >>> 32);
+        buf[off + 4] = (byte) (v >>> 24);
+        buf[off + 5] = (byte) (v >>> 16);
+        buf[off + 6] = (byte) (v >>> 8);
+        buf[off + 7] = (byte) v;
+    }
+
+    private static void writeFloatBE(byte[] buf, int off, float f) {
+        int v = Float.floatToRawIntBits(f);
+        buf[off] = (byte) (v >>> 24);
+        buf[off + 1] = (byte) (v >>> 16);
+        buf[off + 2] = (byte) (v >>> 8);
+        buf[off + 3] = (byte) v;
+    }
+
+    private static void writeIntLE(byte[] buf, int off, int v) {
+        buf[off] = (byte) v;
+        buf[off + 1] = (byte) (v >>> 8);
+        buf[off + 2] = (byte) (v >>> 16);
+        buf[off + 3] = (byte) (v >>> 24);
+    }
+
+    private static void writeIntBE(byte[] buf, int off, int v) {
+        buf[off] = (byte) (v >>> 24);
+        buf[off + 1] = (byte) (v >>> 16);
+        buf[off + 2] = (byte) (v >>> 8);
+        buf[off + 3] = (byte) v;
+    }
+
+    private static int unsignedVarLongSize(long v) {
+        int len = 1;
+        while ((v & ~0x7FL) != 0L) {
+            len++;
+            v >>>= 7;
+        }
+        return len;
+    }
+
+    private static int unsignedVarIntSize(int v) {
+        int len = 1;
+        while ((v & ~0x7F) != 0) {
+            len++;
+            v >>>= 7;
+        }
+        return len;
+    }
+
+    private static int writeUnsignedVarLongTo(byte[] buf, int off, long v) {
+        while ((v & ~0x7FL) != 0L) {
+            buf[off++] = (byte) ((v & 0x7FL) | 0x80L);
+            v >>>= 7;
+        }
+        buf[off++] = (byte) (v & 0x7FL);
+        return off;
+    }
+
+    private static int writeUnsignedVarIntTo(byte[] buf, int off, int v) {
+        while ((v & ~0x7F) != 0) {
+            buf[off++] = (byte) ((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        buf[off++] = (byte) (v & 0x7F);
+        return off;
     }
 
     private static byte[] translateUpdateBlockOutbound(byte[] payload, LegacyProtocol dst) {
@@ -1466,7 +2096,7 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateMobEffectOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         // MySoft PacketPool no define tabla para el protocolo 90: getPacketIdByMagic() resuelve
         // hacia abajo hasta PacketsIds81 (MOB_EFFECT_PACKET = 0x19) aunque la serializacion de
         // campos ya es VarInt/UnsignedVarLong (umbral >= 90, MobEffectPacket.php:54-87). Usar la
@@ -1498,6 +2128,40 @@ public final class PacketTranslator {
         // isBefore92() delimita la version del cliente; isBefore90() mas abajo solo la serializacion.
         if (effectId <= 0 || (dst.isBefore92() && effectId > 23) || effectId > 24) {
             return OutboundResult.drop(false);
+        }
+
+        if (dst.isBefore80()) {
+            if (eventId < 1 || eventId > 3) {
+                return OutboundResult.drop(false);
+            }
+            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
+            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer/AddEntity usan
+            // el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x solo reconoce el eid
+            // recibido en StartGamePacket.
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            int wireAmplifier = Math.max(0, Math.min(255, amplifier));
+            int wireDuration = eventId == 3 ? 0 : (duration < 0 ? Integer.MAX_VALUE : duration);
+            byte[] pkt = new byte[17];
+            pkt[0] = (byte) (legacyId & 0xFF);
+            pkt[1] = (byte) (wireEid >>> 56);
+            pkt[2] = (byte) (wireEid >>> 48);
+            pkt[3] = (byte) (wireEid >>> 40);
+            pkt[4] = (byte) (wireEid >>> 32);
+            pkt[5] = (byte) (wireEid >>> 24);
+            pkt[6] = (byte) (wireEid >>> 16);
+            pkt[7] = (byte) (wireEid >>> 8);
+            pkt[8] = (byte) wireEid;
+            pkt[9] = (byte) eventId;
+            pkt[10] = (byte) effectId;
+            pkt[11] = (byte) wireAmplifier;
+            pkt[12] = (byte) (particles ? 1 : 0);
+            pkt[13] = (byte) (wireDuration >>> 24);
+            pkt[14] = (byte) (wireDuration >>> 16);
+            pkt[15] = (byte) (wireDuration >>> 8);
+            pkt[16] = (byte) wireDuration;
+            return OutboundResult.forward(pkt);
         }
 
         LegacyStream out = LegacyStream.writer(24);
@@ -1564,13 +2228,25 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMobEquipmentOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMobEquipmentOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         LegacyStream.LegacySlot item = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
-        int invSlot = in.readByte();
-        int hotbarSlot = in.readByte();
+        int invSlot = in.remaining() > 0 ? in.readByte() : 0;
+        int hotbarSlot = in.remaining() > 0 ? in.readByte() : 0;
         int windowId = in.remaining() > 0 ? in.readByte() : 0;
+
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            byte[] out = new byte[8 + legacy014SlotSize(item) + 2];
+            writeLongBE(out, 0, wireEid);
+            int p = writeLegacy014SlotTo(out, 8, item);
+            out[p++] = (byte) (invSlot & 0xFF);
+            out[p] = (byte) (hotbarSlot & 0xFF);
+            return out;
+        }
 
         LegacyStream out = LegacyStream.writer(40);
         out.writeEntityRuntimeId(dst, eid);
@@ -1583,15 +2259,78 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateMobArmorOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateMobArmorOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
+        long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            LegacyStream.LegacySlot s0 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s1 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s2 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            LegacyStream.LegacySlot s3 = in.remaining() > 0
+                    ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                    : LegacyStream.LegacySlot.AIR;
+            int totalLen = 8
+                    + legacy014SlotSize(s0)
+                    + legacy014SlotSize(s1)
+                    + legacy014SlotSize(s2)
+                    + legacy014SlotSize(s3);
+            byte[] out = new byte[totalLen];
+            writeLongBE(out, 0, wireEid);
+            int p = 8;
+            p = writeLegacy014SlotTo(out, p, s0);
+            p = writeLegacy014SlotTo(out, p, s1);
+            p = writeLegacy014SlotTo(out, p, s2);
+            writeLegacy014SlotTo(out, p, s3);
+            return out;
+        }
         LegacyStream out = LegacyStream.writer(64);
-        out.writeEntityRuntimeId(dst, in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113));
+        out.writeEntityRuntimeId(dst, eid);
         for (int i = 0; i < 4; i++) {
             LegacyStream.LegacySlot armor = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
             out.writeSlot(dst, armor);
         }
         return out.toByteArray();
+    }
+
+    private static int legacy014SlotSize(LegacyStream.LegacySlot slot) {
+        if (slot == null || slot.id() <= 0) {
+            return 2;
+        }
+        byte[] nbt = slot.nbt();
+        return 7 + (nbt != null ? nbt.length : 0);
+    }
+
+    private static int writeLegacy014SlotTo(byte[] buf, int off, LegacyStream.LegacySlot slot) {
+        if (slot == null || slot.id() <= 0) {
+            buf[off++] = 0;
+            buf[off++] = 0;
+            return off;
+        }
+        int id = slot.id();
+        buf[off++] = (byte) (id >>> 8);
+        buf[off++] = (byte) id;
+        buf[off++] = (byte) (slot.count() & 0xFF);
+        int meta = slot.meta() < 0 ? 0 : slot.meta();
+        buf[off++] = (byte) (meta >>> 8);
+        buf[off++] = (byte) meta;
+        byte[] nbt = slot.nbt();
+        int nbtLen = nbt != null ? nbt.length : 0;
+        buf[off++] = (byte) (nbtLen & 0xFF);
+        buf[off++] = (byte) ((nbtLen >>> 8) & 0xFF);
+        if (nbtLen > 0) {
+            System.arraycopy(nbt, 0, buf, off, nbtLen);
+            off += nbtLen;
+        }
+        return off;
     }
 
     private static byte[] translateHurtArmorOutbound(byte[] payload, LegacyProtocol dst) {
@@ -1685,10 +2424,19 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateAnimateOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateAnimateOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         int action = in.readVarInt();
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        if (dst.isBefore80()) {
+            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
+                    ? ((eid >>> 1) ^ -(eid & 1L))
+                    : eid;
+            byte[] out = new byte[9];
+            out[0] = (byte) (action & 0xFF);
+            writeLongBE(out, 1, wireEid);
+            return out;
+        }
         LegacyStream out = LegacyStream.writer(16);
         if (dst.isBefore90()) {
             out.writeByte(action);
@@ -1713,18 +2461,47 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translateContainerOpenOutbound(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerOpenOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return OutboundResult.drop(false);
+        }
+        // Registrar el tipo de ventana para que SetContent/SetSlot/SetData puedan ajustar slot counts
+        // y propiedades por contenedor (Brewing Stand: 4 slots y sin fuel < 113). El windowId y el
+        // type van al inicio del payload en todas las variantes 41-113 (ContainerOpenPacket.java:63-64).
+        if (state != null && payload.length >= 2) {
+            state.trackContainerWindow(payload[0] & 0xFF, payload[1] & 0xFF);
+        }
         if (!dst.isBefore110()) {
-            return payload;
+            byte[] passthrough = new byte[1 + payload.length];
+            passthrough[0] = (byte) (legacyId & 0xFF);
+            System.arraycopy(payload, 0, passthrough, 1, payload.length);
+            return OutboundResult.forward(passthrough);
         }
         LegacyStream in = LegacyStream.reader(payload);
         int windowId = in.readByte();
         int type = in.readByte();
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
-        long eid = in.remaining() > 0 ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113) : -1L;
+        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): para protocolo < v1_2_0
+        // (todo v113) el entityId viaja como UnsignedVarInt de 32 bits, no como VarLong zigzag:
+        // -1 se serializa como ff ff ff ff 0f. Leerlo como VarLong zigzag produce -2147483648
+        // y el longBE final del ContainerOpen 0.14 crashea el cliente al interpretar el eid.
+        long eid = in.remaining() > 0 ? readV113EntityUniqueId(in) : -1L;
 
-        int legacySlots = resolveHardcodedWindowSlots((byte) type);
+        // 0.14.x (41-70): el cliente solo conoce los tipos de ventana 0..8 del InventoryType de
+        // Nukkit-Retro (CHEST=0, CRAFTING=1, FURNACE=2, ENCHANT=3, BREWING=4, ANVIL=5, DISPENSER=6,
+        // DROPPER=7, HOPPER=8, InventoryType.java:8-20). Un tipo posterior (Beacon 13, Trading 15,
+        // Structure 14, CommandBlock 16, Loom 24+...) no existe en 0.14 y crashea el cliente:
+        // se suprime el paquete (la ventana nunca se abre en el cliente).
+        if (dst.isBefore80() && (type < 0 || type > 8)) {
+            return OutboundResult.drop(false);
+        }
+
+        int legacySlots = dst.isBefore80()
+                ? resolvePre80WindowSlots(windowId, type, state, dst)
+                : resolveLegacyWindowSlots((byte) type, dst);
         LegacyStream out = LegacyStream.writer(24);
+        out.writeByte(legacyId & 0xFF);
         out.writeByte(windowId);
         out.writeByte(type);
         if (dst.isBefore90()) {
@@ -1732,7 +2509,10 @@ public final class PacketTranslator {
             out.writeIntBE(bp[0]);
             out.writeIntBE(bp[1]);
             out.writeIntBE(bp[2]);
-            if (dst.isBefore80() && eid != -1L) {
+            if (dst.isBefore80()) {
+                // Nukkit-Retro ContainerOpenPacket (isBefore0160) SIEMPRE cierra con
+                // putLong(entityId) aunque valga -1 (ContainerOpenPacket.java:33-38);
+                // escribirlo incondicionalmente evita quedarse 8 bytes corto.
                 out.writeLongBE(eid);
             }
         } else {
@@ -1740,7 +2520,65 @@ public final class PacketTranslator {
             out.writeBlockPosition(dst, bp[0], bp[1], bp[2]);
             out.writeEntityUniqueId(dst, eid);
         }
-        return out.toByteArray();
+        return OutboundResult.forward(out.toByteArray());
+    }
+
+    /**
+     * Lee un entityUniqueId del formato v113 canonico de Nukkit-MOT. A diferencia del VarLong
+     * zigzag moderno, para protocolos < v1_2_0 Nukkit-MOT lo serializa como UnsignedVarInt de
+     * 32 bits (DataPacket.putEntityUniqueId, DataPacket.java:157-163: putUnsignedVarInt(eid)),
+     * asi que -1 viaja como ff ff ff ff 0f. El valor se re-extiende a 64 bits con signo para
+     * conservar el -1 de "sin entidad" (putUnsignedVarInt trunca el long a int).
+     */
+    private static long readV113EntityUniqueId(LegacyStream in) {
+        // readUnsignedVarInt devuelve int: enmascarar a 32 bits sin signo antes de re-extender
+        long raw = in.readUnsignedVarInt() & 0xFFFFFFFFL;
+        return (raw & 0x80000000L) != 0 ? raw - 0x100000000L : raw;
+    }
+
+    /**
+     * Resuelve el numero REAL de slots de la ventana para 0.14.x consultando el inventario abierto
+     * del jugador (Nukkit-MOT Player.getWindowById, Player.java:8990; el v113 ContainerOpenPacket no lleva
+     * tamano y un doble cofre (DoubleChestInventory, 54 slots) necesita 54 en el campo slots:
+     * con 27 el SetContent posterior escribe indices 27..53 fuera de la ventana del cliente y lo
+     * crashea (Nukkit-Retro ContainerInventory.onOpen envia this.getSize(), ContainerInventory.java:36-52).
+     * El Brewing Stand de Nukkit-MOT lleva 5 slots (1 input + 3 pociones + 1 fuel, BrewingInventory.java:26-31)
+     * pero el GUI 0.14-1.0.x solo tiene 4 (Nukkit-Retro InventoryType.java:15): se limita a 4 < 113.
+     * Fallback a la tabla por tipo si no hay jugador/servidor (tests unitarios).
+     */
+    private static int resolvePre80WindowSlots(int windowId, int type, LegacySessionState state, LegacyProtocol dst) {
+        if (type == BREWING_STAND_WINDOW_TYPE && dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL) {
+            // Nukkit-Retro InventoryType.java:15: BREWING_STAND(4, "Brewing", 4) = 1 INPUT + 3 POTION
+            return 4;
+        }
+        try {
+            if (state != null && cn.nukkit.Server.getInstance() != null) {
+                cn.nukkit.Player player = cn.nukkit.Server.getInstance().getPlayerExact(state.getUsername());
+                if (player != null) {
+                    cn.nukkit.inventory.Inventory inv = player.getWindowById(windowId);
+                    if (inv != null && inv.getSize() > 0) {
+                        return inv.getSize();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Sin acceso al mundo (tests): fallback a la tabla por tipo
+        }
+        return resolveLegacyWindowSlots((byte) type, dst);
+    }
+
+    /**
+     * Tabla de slots por tipo de ventana ajustada al protocolo destino. Antes de 1.1.0 (protocolo
+     * < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro InventoryType.java:15: 1 INPUT +
+     * 3 POTION); el quinto slot de Blaze Powder como fuel es de 1.1.0 (Nukkit-MOT
+     * InventoryType.java:19: BREWING_STAND(5, "Brewing", 4) "1 INPUT, 3 POTION, 1 FUEL").
+     */
+    private static int resolveLegacyWindowSlots(byte signedWindowType, LegacyProtocol dst) {
+        if (signedWindowType == BREWING_STAND_WINDOW_TYPE
+                && dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL) {
+            return 4;
+        }
+        return resolveHardcodedWindowSlots(signedWindowType);
     }
 
     private static int resolveHardcodedWindowSlots(int signedWindowType) {
@@ -1756,11 +2594,14 @@ public final class PacketTranslator {
         };
     }
 
-    private static byte[] translateContainerCloseOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateContainerCloseOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        if (state != null && payload.length >= 1) {
+            state.removeContainerWindow(payload[0] & 0xFF);
+        }
         return payload;
     }
 
-    private static OutboundResult translateContainerSetSlotOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetSlotOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET & 0xFF);
         if (legacyId == PacketIdMapper.UNMAPPED) {
             return OutboundResult.drop(false);
@@ -1772,6 +2613,15 @@ public final class PacketTranslator {
         }
         int slot = in.readVarInt();
         int hotbar = in.readVarInt();
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro
+        // InventoryType.java:15: 1 INPUT + 3 POTION): el slot 4 (Blaze Powder fuel de Nukkit-MOT,
+        // BrewingInventory.java:26-31) se sale del GUI del cliente y lo crashea -> se suprime.
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL
+                && state != null
+                && state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                && slot >= 4) {
+            return OutboundResult.drop(false);
+        }
         LegacyStream.LegacySlot item = LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false);
         int selectSlot = in.remaining() > 0 ? in.readByte() : 0;
 
@@ -1792,19 +2642,46 @@ public final class PacketTranslator {
         return OutboundResult.forward(out.toByteArray());
     }
 
-    private static byte[] translateContainerSetDataOutbound(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetDataOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return OutboundResult.drop(false);
+        }
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo conoce la propiedad 0 (BREW_TIME):
+        // Nukkit-Retro BlockEntityBrewingStand.java:190-192 solo envia property=0, y las propiedades
+        // de fuel 1 (FUEL_AMOUNT) y 2 (FUEL_TOTAL) de Nukkit-MOT (BlockEntityBrewingStand.java:352-368
+        // sendFuel, Multiversion-014 ContainerSetDataPacket.php:46-48) son de 1.1+ y crashean al
+        // cliente pre-1.1 al indexar fuera del arreglo de datos de la ventana. El FURNACE (tipo 2)
+        // conserva sus propiedades 0 y 1 (Nukkit-Retro BlockEntityFurnace.java:264-274).
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL && state != null && payload.length >= 2) {
+            try {
+                LegacyStream peek = LegacyStream.reader(payload);
+                int windowId = peek.readByte();
+                int property = peek.readVarInt();
+                if (state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                        && (property == 1 || property == 2)) {
+                    return OutboundResult.drop(false);
+                }
+            } catch (RuntimeException ignored) {
+                // Payload truncado: continuar con la traduccion normal
+            }
+        }
         if (!dst.isBefore90()) {
-            return payload;
+            byte[] passthrough = new byte[1 + payload.length];
+            passthrough[0] = (byte) (legacyId & 0xFF);
+            System.arraycopy(payload, 0, passthrough, 1, payload.length);
+            return OutboundResult.forward(passthrough);
         }
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(8);
+        out.writeByte(legacyId & 0xFF);
         out.writeByte(in.readByte());
         out.writeShortBE(in.readVarInt());
         out.writeShortBE(in.readVarInt());
-        return out.toByteArray();
+        return OutboundResult.forward(out.toByteArray());
     }
 
-    private static OutboundResult translateContainerSetContentOutboundResult(byte[] payload, LegacyProtocol dst) {
+    private static OutboundResult translateContainerSetContentOutboundResult(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         if (legacyId == PacketIdMapper.UNMAPPED) {
             return OutboundResult.drop(false);
@@ -1814,7 +2691,10 @@ public final class PacketTranslator {
         if ((dst.isBefore110() && windowId == 119) || windowId == 124 || windowId >= 122) {
             return OutboundResult.drop(false);
         }
-        long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): en v113 (< v1_2_0)
+        // el eid viaja como UnsignedVarInt de 32 bits (ff ff ff ff 0f para -1), no como VarLong zigzag:
+        // leerlo con readV113EntityUniqueId conserva el -1 y evita escribir -2147483648 en 110..112.
+        long eid = readV113EntityUniqueId(in);
         int count = in.readUnsignedVarInt();
         boolean isCreative = (windowId == SPECIAL_CREATIVE_WINDOW);
 
@@ -1837,12 +2717,31 @@ public final class PacketTranslator {
                 throw malformed;
             }
         }
-        if (isCreative && dst.isBefore80()) {
-            mappedSlots = LegacyContentMapper.mergeCreativeUnionForPre80(mappedSlots);
-        }
-        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory, pero 0.15.x solo soporta 36 slots en windowId=0
-        if (windowId == 0 && dst.isBefore90() && mappedSlots.size() > 36) {
+        // Creativo 0.14.x (< 80): FILTRADO DINAMICO de la lista v113 de Nukkit-MOT. mapSlotOutbound
+        // (creativeMode=true) conserva los bloques/items/spawn eggs validos en 0.14.x en el orden
+        // upstream (incluye items custom con NBT saneado y libros encantados con encantamientos
+        // <= 24) y elimina los de 0.15.0+ (Lead, Name Tag, Fire Charge, Carrot on a Stick, Horse
+        // Armors, Mutton, Saddle, barcas de madera, puertas 427..431, Tipped Arrows, Observer,
+        // pistones y Spawn Eggs de mobs 0.15+: Horse/Donkey/Mule/Stray/Husk/etc.) que crashean la
+        // pestana creativa del cliente 0.14. Referencias: Nukkit-Retro ProtocolInfo.java:115-119
+        // (todo 0.14.x = pool creativo 60), creativeitems60.json, Multiversion-014 creative_items/81.
+        // Nukkit-MOT envia 45 slots (36 + 9 vacios) en PlayerInventory: 0.14.x los necesita COMPLETOS
+        // (Nukkit-Retro PlayerInventory.java:392-420 "PE is stupid and shows 9 less slots than you send
+        // it"; VeoZax BaseInventory.php:327-359 anade 9 airs), mientras que 0.15.x solo soporta 36 en
+        // windowId=0 (recorte historico intacto para 80..89).
+        if (windowId == 0 && !dst.isBefore80() && dst.isBefore90() && mappedSlots.size() > 36) {
             mappedSlots = new ArrayList<>(mappedSlots.subList(0, 36));
+        }
+
+        // Antes de 1.1.0 (protocolo < 113) el Brewing Stand solo tiene 4 slots (Nukkit-Retro
+        // InventoryType.java:15: 1 INPUT + 3 POTION). Nukkit-MOT envia 5 (el slot 4 es Blaze Powder
+        // fuel, BrewingInventory.java:26-31): recortar a 4 evita escribir el indice 4 fuera del
+        // GUI del cliente 0.14-1.0.x y crashearlo (el SetSlot de fuel se suprime en su propio traductor).
+        if (dst.getProtocol() < LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL
+                && state != null
+                && state.getContainerWindowType(windowId) == BREWING_STAND_WINDOW_TYPE
+                && mappedSlots.size() > 4) {
+            mappedSlots = new ArrayList<>(mappedSlots.subList(0, 4));
         }
 
         int hotbarCount = in.remaining() > 0 ? Math.min(36, in.readUnsignedVarInt()) : 0;
