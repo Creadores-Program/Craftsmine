@@ -215,6 +215,16 @@ public final class LegacyContentMapper {
                 default -> {
                 }
             }
+            // Bloques de 0.15.0+ (Pistones 29/33/34, Observador 251) no existen en 0.14.x (< 80)
+            if (dst.isBefore80()) {
+                switch (id) {
+                    case 29, 33 -> { id = 4; m = 0; }  // PISTON / STICKY_PISTON -> COBBLESTONE (sin cambio)
+                    case 34 -> { id = 5; m = 0; }      // PISTON_HEAD/extension -> PLANKS (madera)
+                    case 251 -> { id = 4; m = 0; }     // OBSERVER -> COBBLESTONE
+                    default -> {
+                    }
+                }
+            }
             // Sanitizar metadata de bloques antiguos para evitar crash de renderer en 0.15.x
             if (id == 3 && m > 2) {
                 m = 0;
@@ -368,6 +378,26 @@ public final class LegacyContentMapper {
             }
         }
 
+        if (dst.isBefore80()) {
+            // Items exclusivos de 0.15.0+: Tipped Arrows (262:1+), Fire Charge (385), Carrot on a Stick (398),
+            // Horse Armors (416..419), Lead (420), Name Tag (421), Mutton Raw/Cooked (423, 424) — Pocket
+            // Edition v0.15.0 alpha "Friendly Update" (minecraft.fandom.com/wiki/Pocket_Edition_v0.15.0_alpha:
+            // "Raw mutton, Cooked mutton, Fire charges, Name tags, Leads, Carrot on a stick, Tipped arrows,
+            // Horse armor"). Saddle (329): sin montura ni monta en 0.14 (la monta de cerdos llego en 0.15.0),
+            // primer registro en el binario 0.15.0 (Multiversion-014 creative_items/81/creativeitems.json:329).
+            // aparecen en el binario 0.15.0 (creative_items/81: 333:0..5). Items de puerta separados (427..431):
+            // el creativo vanilla 0.14 usa 324:0 x6 (creativeitems60.json, Nukkit-Retro Item.java:1475) y los
+            // ids 427..431 solo existen en el binario 0.15.0 (creative_items/81: 427..431). Los Spawn Eggs de
+            // mobs 0.15+ (Horse 23, Donkey 24, Mule 25, SkeletonHorse 26, ZombieHorse 27, Stray 46, Husk 47,
+            // PolarBear 28, Llama 29, Guardian 49/50, Shulker 54, Endermite 55, Vindicator 57, Evoker 104,
+            // Vex 105 y mobs modernos 108+) se filtran mas abajo via mapEntityTypeOutbound.
+            if ((id == 262 && meta > 0) || id == 385 || id == 398
+                    || (id >= 416 && id <= 421) || id == 423 || id == 424
+                    || id == 329 || (id >= 427 && id <= 431)) {
+                return creativeMode ? null : LegacyStream.LegacySlot.AIR;
+            }
+        }
+
         // Spawn Eggs (383): eliminar en creativo y convertir a AIR en inventario si el mob no existe nativamente en dst.
         // El icono del egg se renderiza en el cliente mientras la entidad exista en esa version,
         // asi que el gating por lista vanilla creativa NO aplica aqui (0.15.10 no crashea con eggs extra).
@@ -485,6 +515,9 @@ public final class LegacyContentMapper {
         if (dst.isBefore90() && (blockId == 138 || blockId == 168 || blockId == 169)) {
             return false;
         }
+        if (dst.isBefore80() && (blockId == 29 || blockId == 33 || blockId == 34 || blockId == 251)) {
+            return false;
+        }
         if (meta >= 0) {
             if ((blockId == 24 || blockId == 155 || blockId == 179) && meta > 2) {
                 return false;
@@ -544,6 +577,11 @@ public final class LegacyContentMapper {
         }
         if (dst.isBefore90()) {
             if (blockId == 138 || blockId == 168 || blockId == 169) {
+                return false;
+            }
+        }
+        if (dst.isBefore80()) {
+            if (blockId == 29 || blockId == 33 || blockId == 34 || blockId == 251) {
                 return false;
             }
         }
@@ -629,6 +667,16 @@ public final class LegacyContentMapper {
             }
         }
 
+        // 5) Entidades de 0.15.0+ -> reemplazo equivalente para < 80 (0.14.x)
+        if (dst.isBefore80()) {
+            mapped = switch (mapped) {
+                case 23, 24, 25 -> 11; // Horse, Donkey, Mule -> Cow
+                case 26, 46, 48 -> 34; // SkeletonHorse, Stray, WitherSkeleton -> Skeleton
+                case 27, 47 -> 32;     // ZombieHorse, Husk -> Zombie
+                default -> mapped;
+            };
+        }
+
         // Verificacion estricta de IDs validos conocidos en <= 1.1
         return switch (mapped) {
             case 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
@@ -662,7 +710,7 @@ public final class LegacyContentMapper {
             case "minecraft:knockback_resistance", "generic.knockbackResistance" -> "generic.knockbackResistance";
             case "minecraft:follow_range", "generic.followRange" -> "generic.followRange";
             case "minecraft:attack_damage", "generic.attackDamage" -> "generic.attackDamage";
-            case "minecraft:horse.jump_strength", "horse.jumpStrength" -> "horse.jumpStrength";
+            case "minecraft:horse.jump_strength", "horse.jumpStrength" -> dst.isBefore80() ? null : "horse.jumpStrength";
             case "minecraft:zombie.spawn_reinforcements", "zombie.spawnReinforcements" -> "zombie.spawnReinforcements";
             default -> null;
         };
@@ -701,6 +749,14 @@ public final class LegacyContentMapper {
         boolean wroteNoAi = false;
         boolean replaced = spawnInfo != null && spawnInfo.isReplaced();
         int mappedType = spawnInfo != null ? spawnInfo.mappedType() : -1;
+        // 0.14.x (41-70): Nukkit-Retro Binary.writeLegacyMetadata (Binary.java:147-181) SIEMPRE escribe
+        // los keys 0,1,2,3,4,15,23,24 (air=300, nametag="", leadHolder=-1, lead=0) y SOLO admite esos
+        // keys (mas los opcionales 7,8,16,17); keys 14/18/19/20/21 son de 0.15.x y se omiten.
+        boolean pre80 = dst.isBefore80();
+        boolean wroteAir = false;
+        boolean wroteNametag = false;
+        long leadHolderEid = -1L;
+        boolean leashed = false;
 
         for (int i = 0; i < count && in.remaining() > 0; i++) {
             int key = in.readUnsignedVarInt();
@@ -709,7 +765,9 @@ public final class LegacyContentMapper {
             // DATA_FLAGS (key 0, long en v113 -> byte en 0.15.x con solo bits 0..5 + extrae flags booleanos)
             if (key == 0 && type == DATA_TYPE_LONG) {
                 long flags = in.readVarLong();
-                long safeLow = flags & 0x3FL;
+                // 0.14.x escribe flags & 0xff (incluye INLOVE bit 7, Binary.java:149);
+                // 0.15.x mantiene el historico de 6 bits.
+                long safeLow = pre80 ? (flags & 0xFFL) : (flags & 0x3FL);
                 if (replaced) {
                     safeLow &= ~((1L << 4) | (1L << 2)); // limpiar flags de estado especifico (saddled/riding/tamed etc.) salvo onFire/sneaking
                 }
@@ -732,11 +790,12 @@ public final class LegacyContentMapper {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 15); // DATA_NO_AI
                     out.writeByte((flags & (1L << 16)) != 0 ? 1 : 0);
                 }
-                if (!replaced && (flags & (1L << 7)) != 0) { // DATA_FLAG_INLOVE
+                if (!pre80 && !replaced && (flags & (1L << 7)) != 0) { // DATA_FLAG_INLOVE (0.15 key 21)
                     out.writeByte((DATA_TYPE_BYTE << 5) | 21); // DATA_IN_LOVE
                     out.writeByte(1);
                 }
-                if ((flags & (1L << 30)) != 0) { // DATA_FLAG_LEASHED (v113 bit 30)
+                leashed = (flags & (1L << 30)) != 0; // DATA_FLAG_LEASHED (v113 bit 30)
+                if (!pre80 && leashed) {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 24); // DATA_LEAD
                     out.writeByte(1);
                 }
@@ -746,11 +805,13 @@ public final class LegacyContentMapper {
             switch (key) {
                 case 7 -> { // DATA_AIR (v113 key 7 short -> 0.15 key 1 short)
                     int air = readMetaAsInt(in, type);
+                    wroteAir = true;
                     out.writeByte((DATA_TYPE_SHORT << 5) | 1);
                     out.writeShortLE(air);
                 }
                 case 4 -> { // DATA_NAMETAG (v113 key 4 string -> 0.15 key 2 string)
                     String tag = readMetaAsString(in, type);
+                    wroteNametag = true;
                     out.writeByte((DATA_TYPE_STRING << 5) | 2);
                     writeLegacyMetaString(out, tag);
                 }
@@ -766,8 +827,10 @@ public final class LegacyContentMapper {
                 }
                 case 24 -> { // DATA_ENTITY_AGE (v113 wire key 24 -> 0.15 key 14 byte)
                     int age = readMetaAsInt(in, type);
-                    out.writeByte((DATA_TYPE_BYTE << 5) | 14);
-                    out.writeByte(age != 0 ? 1 : 0);
+                    if (!pre80) {
+                        out.writeByte((DATA_TYPE_BYTE << 5) | 14);
+                        out.writeByte(age != 0 ? 1 : 0);
+                    }
                 }
                 case 26 -> { // DATA_PLAYER_FLAGS (v113 wire key 26 -> 0.15 key 16 byte)
                     int pf = readMetaAsInt(in, type);
@@ -787,32 +850,54 @@ public final class LegacyContentMapper {
                 }
                 case 2 -> { // DATA_VARIANT (v113 key 2 int -> 0.15 key 18 int)
                     int var = readMetaAsInt(in, type);
-                    if (!replaced) {
+                    if (!pre80 && !replaced) {
                         out.writeByte((DATA_TYPE_INT << 5) | 18);
                         out.writeIntLE(var);
                     }
                 }
                 case 19 -> { // DATA_SWELL (v113 key 19 -> 0.15 key 19 byte, solo Creeper 33)
                     int swell = readMetaAsInt(in, type);
-                    if (!replaced || mappedType == 33) {
+                    if (!pre80 && (!replaced || mappedType == 33)) {
                         out.writeByte((DATA_TYPE_BYTE << 5) | 19);
                         out.writeByte(swell);
                     }
                 }
                 case 3 -> { // DATA_COLOUR (v113 key 3 byte -> 0.15 key 20 byte)
                     int col = readMetaAsInt(in, type);
-                    if (!replaced || mappedType == 13 || mappedType == 14 || mappedType == 90) {
+                    if (!pre80 && (!replaced || mappedType == 13 || mappedType == 14 || mappedType == 90)) {
                         out.writeByte((DATA_TYPE_BYTE << 5) | 20);
                         out.writeByte(col & 0x0F);
                     }
                 }
                 case 38 -> { // DATA_LEAD_HOLDER_EID (v113 wire key 38 long -> 0.15 key 23 long)
                     long holder = (type == DATA_TYPE_LONG) ? in.readVarLong() : readMetaAsInt(in, type);
-                    out.writeByte((DATA_TYPE_LONG << 5) | 23);
-                    out.writeLongLE(holder);
+                    if (pre80) {
+                        leadHolderEid = holder; // se emite en el bloque de defaults 0.14.x
+                    } else {
+                        out.writeByte((DATA_TYPE_LONG << 5) | 23);
+                        out.writeLongLE(holder);
+                    }
                 }
                 default -> skipMetaValue(in, type);
             }
+        }
+        if (pre80) {
+            // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:147-181):
+            // air=300 (LShort), nametag="" (LShort+bytes), leadHolder=-1 (LLong) y lead=leashed (byte).
+            if (!wroteAir) {
+                out.writeByte((DATA_TYPE_SHORT << 5) | 1);
+                out.writeShortLE(300);
+            }
+            if (!wroteNametag) {
+                out.writeByte((DATA_TYPE_STRING << 5) | 2);
+                writeLegacyMetaString(out, "");
+            }
+            // leadHolder (23, LLong) y lead (24, byte) se escriben SIEMPRE en 0.14.x
+            // (ninguna rama inline los emite para pre80).
+            out.writeByte((DATA_TYPE_LONG << 5) | 23);
+            out.writeLongLE(leadHolderEid);
+            out.writeByte((DATA_TYPE_BYTE << 5) | 24);
+            out.writeByte(leashed ? 1 : 0);
         }
         out.writeByte(0x7F); // Terminador 0.15.x
         return out.toByteArray();

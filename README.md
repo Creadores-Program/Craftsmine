@@ -3,9 +3,9 @@
 ![Java](https://img.shields.io/badge/java-%23ED8B00.svg?style=for-the-badge&logo=openjdk&logoColor=white)
 ![YAML](https://img.shields.io/badge/yaml-%23ffffff.svg?style=for-the-badge&logo=yaml&logoColor=151515)
 
-Extends the compatibility of [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) to Minecraft Pocket 0.15.x (protocol 80)
+Extends the compatibility of [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) to Minecraft Pocket 0.14.x (protocol 41)
 
-Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) a Minecraft Pocket 0.15.x (protocolo 80)
+Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) a Minecraft Pocket 0.14.x (protocolo 41)
 
 ## Selecciona tu Idioma/Select your language:
   - [Español](./Espa%C3%B1ol/LEAME.md)
@@ -17,8 +17,13 @@ Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nuk
   - [Русский](./%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9/%D0%9F%D0%A0%D0%9E%D0%A7%D0%A2%D0%98%20%D0%9C%D0%95%D0%9D%D0%AF.md)
 
 # Credits/Créditos
-- [Dr1xyDev/MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)
-- [Google IA Studio](https://aistudio.google.com/apps)
+- [Dr1xyDev/MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x) — Referencia de protocolos y compatibilidad MCPE / MCPE protocol & compatibility reference
+- [Google IA Studio](https://aistudio.google.com/apps) — Entorno de experimentación y pruebas / Experimentation & testing environment
+- **[Google Gemini](https://gemini.google.com/)** — Asistencia en ingeniería de protocolos y depuración / Protocol engineering & debugging assistance
+- **[Z.ai](https://z.ai/)** — Asistencia en generación de parches y compilación / Patch generation & build assistance
+- **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)** — Referencia de protocolos legacy MCPE / Legacy MCPE protocol reference
+- **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** — Referencia de estructura binaria e inventarios MCPE 0.14.x / MCPE 0.14.x binary & inventory reference
+- **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** — Núcleo base del servidor (Protocolo 113) / Base server core (Protocol 113)
 
 Hecho en México.
 
