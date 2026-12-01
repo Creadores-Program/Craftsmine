@@ -53,15 +53,15 @@ Originalmente concebido como um proxy independente (**Barrel CraftsMine**), o pr
 
 Requer **Java (JDK 17+)** e **Apache Maven**:
 
-'''bash
+```bash
 mvn clean package
-'''
+```
 
 O artefato compilado será gerado em:
 
-'''
+```
 target/CraftsmineNKM-1.0.0.jar
-'''
+```
 
 # Status do Projeto e Notas
 - Otimizado principalmente para MCPE `0.14.x` e `0.15.10` (Protocolo `84`) em ambientes de minigames e mundos Overworld.
