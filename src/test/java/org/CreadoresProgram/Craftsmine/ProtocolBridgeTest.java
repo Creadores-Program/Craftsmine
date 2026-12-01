@@ -359,10 +359,10 @@ class ProtocolBridgeTest {
         assertEquals("Titulo", tr.readString(LegacyProtocol.PROTOCOL_84));
         assertEquals("Bienvenido", tr.readString(LegacyProtocol.PROTOCOL_84));
 
-        // 2) UpdateAttributesPacket: EntityUniqueId (VarLong zigzag) + mapeo minecraft:health -> generic.health + filtro
+        // 2) UpdateAttributesPacket: Nukkit-MOT v113 (< v1_2_0) usa putUnsignedVarInt(eid) sin zigzag + mapeo minecraft:health -> generic.health + filtro
         LegacyStream attrV113 = LegacyStream.writer(96);
         attrV113.writeByte(ProtocolInfo_v113.UPDATE_ATTRIBUTES_PACKET & 0xFF);
-        attrV113.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L);
+        attrV113.writeUnsignedVarInt(1);
         attrV113.writeUnsignedVarInt(2);
         attrV113.writeFloatLE(0f);
         attrV113.writeFloatLE(20f);

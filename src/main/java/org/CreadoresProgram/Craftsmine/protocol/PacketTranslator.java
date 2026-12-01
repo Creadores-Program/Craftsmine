@@ -2184,7 +2184,16 @@ public final class PacketTranslator {
 
     private static byte[] translateUpdateAttributesOutbound(byte[] payload, LegacyProtocol dst) {
         LegacyStream in = LegacyStream.reader(payload);
-        long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        // Nukkit-MOT v113 escribe entityId de UpdateAttributesPacket con putEntityUniqueId,
+        // que en DataPacket.java:157-163 (< v1_2_0) invoca putUnsignedVarInt(eid) SIN zigzag.
+        // Leerlo con readEntityUniqueId(PROTOCOL_113) (VarLong zigzag) corrompia todo eid >= 1
+        // (p.ej. jugador #1 = 0x01 -> -1L -> 0xFFFFFFFFFFFFFFFF en 80-84 y 18446744073709551615
+        // en 90-112; jugador #2 = 0x02 -> 1L), rompiendo la sincronizacion de vida y hambre.
+        // En 0.14.x (41-70, dst.isBefore80()) se conserva la lectura previa para mantener paridad
+        // con translateStartGameOutbound en esa familia ya estabilizada.
+        long eid = dst.isBefore80()
+                ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113)
+                : in.readUnsignedVarLong();
         int count = in.readUnsignedVarInt();
 
         record AttrValue(float min, float max, float current, float defVal, String name) {
