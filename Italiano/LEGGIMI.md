@@ -2,48 +2,50 @@
 
 > *Precedentemente noto come **Barrel CraftsMine***
 
-Un plugin nativo di traduzione dei protocolli per **Nukkit-MOT** che estende la compatibilità del server dal **Protocollo 113 (MCPE 1.1.0)** fino al **Protocollo 80 (MCPE 0.15.0)**, consentendo ai client classici di Minecraft Pocket Edition di giocare insieme alle versioni moderne senza proxy esterni e con zero sovraccarico per i client nativi (`>= 1.1.0`).
+Plugin nativo di traduzione dei protocolli per **Nukkit-MOT** che estende la compatibilità del server dal **Protocollo 113 (MCPE 1.1.0)** fino al **Protocollo 41 (MCPE 0.14.0)** (`41–70` per `0.14.x` e `80–112` per `0.15.x–1.1.0`), consentendo ai client classici di Minecraft Pocket Edition di giocare insieme alle versioni moderne senza proxy esterni e con zero sovraccarico per i client nativi (`>= 1.1.0`).
 
 ---
 
 ## Storia e Architettura
 
-Originariamente concepito come un proxy indipendente (**Barrel CraftsMine**), il progetto si è evoluto in un'architettura **100% nativa come plugin per Nukkit-MOT**. Eseguendosi direttamente sullo stack di rete e sul motore di gioco del server, elimina la doppia serializzazione di RakNet, riduce la latenza e garantisce sessioni stabili, ideali per lobby, minigiochi (TNT Run, TNT Tag, Parkour) e server multiversione.
+Originariamente concepito come un proxy indipendente (**Barrel CraftsMine**), il progetto si è evoluto in un'**architettura 100% nativa come plugin per Nukkit-MOT**. L'esecuzione diretta sullo stack di rete e sul motore di mondo del server elimina la doppia serializzazione RakNet, riduce la latenza e garantisce sessioni stabili ideali per lobby, minigiochi (TNT Run, TNT Tag, Parkour) e server multiversione.
 
 ### Crediti e Riferimenti Tecnici
-* **Sviluppo e Architettura:** Creadores Program (Trollhunters501) assistito da agenti di ingegneria del codice su **Google AI Studio**.
-* **Reverse Engineering e Riferimento del Protocollo:** Basato sulle strutture dei pacchetti e sulle mappature di rete di [MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x) (codice di riferimento di PocketMine multiversione) e sulle specifiche dei protocolli legacy di MCPE.
+* **Sviluppo e Architettura:** Creadores Program (Trollhunters501) con assistenza nell'ingegneria dei protocolli e nel debug da parte di **Google Gemini** e **Google AI Studio**, oltre all'assistenza nell'analisi del codice, nella generazione di patch mirate e nella compilazione da parte di **[Z.ai](https://z.ai/)**.
+* **Reverse Engineering e Riferimenti di Protocollo:** Basato sulle strutture dei pacchetti, NBT, inventari e mappature di rete di **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** (MCPE `0.14.x`), **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)** e **[MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)**, sviluppato sul nucleo di **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** (Protocollo `113`).
 
 ---
 
-## Protocolli Supportati (80 – 113+)
+## Protocolli Supportati (41 – 113+)
 
 | Protocollo | Versione MCPE | RakNet | Strategia di Traduzione |
 |------------|---------------|--------|-------------------------|
-| `80 - 84` | `0.15.0` – `0.15.10` | `v7` | Codifica fissa (BE/LE), nessun VarInt, chunk a 128 colonne, bypass dei ResourcePack e rimappatura di blocchi/biomi legacy |
-| `90 - 91` | `0.15.90` – `0.17.0` | `v8` | VarInt iniziali, ID `PacketsIds91`, chunk con ordinamento classico e biomi ARGB |
+| `41 - 70` | `0.14.0` – `0.14.3` | `v6` | Serializzazione NBT/slot di `0.14.x`, `windowId`/tipi di contenitore, filtraggio dinamico di oggetti/entità (`0.15+`), estensione del pistone in assi di legno |
+| `80 - 84` | `0.15.0` – `0.15.10` | `v7` | Codifica fissa (BE/LE), nessun VarInt, chunk a 128 colonne, bypass dei ResourcePack, adattamento dei contenitori (es. alambicco) e rimappatura di blocchi/biomi legacy |
+| `90 - 91` | `0.15.90` – `0.17.0` | `v8` | Primi VarInt, ID `PacketsIds91`, ordinamento classico dei chunk e biomi ARGB |
 | `92 - 101` | `1.0.0` – `1.0.4.0` | `v8` | SubChunk XZY, ID `PacketsIds100`, `BatchPacket` con prefisso `0x06` |
 | `102 - 107` | `1.0.4` – `1.0.9` | `v8` | ID `PacketsIds102` / `PacketsIds105`, `LoginPacket` compresso |
 | `110 - 112` | `1.1.0.0` – `1.1.0.9` | `v8` | ID `PacketsIds110`, adattamento di `MovePlayerPacket` (`ridingEid`) |
-| `113+` | `1.1.0` – `1.26.x` | `v8-v11` | **Gestito nativamente da Nukkit-MOT** (disaccoppiamento automatico senza impatto sulle prestazioni) |
+| `113+` | `1.1.0` – `1.26.x` | `v8-v11` | **Nativo Nukkit-MOT** (passthrough automatico senza alcun impatto sulle prestazioni) |
 
 ---
 
 ## Caratteristiche Principali
 
-* **Ponte Diretto in Tempo Reale:** Intercetta e traduce i pacchetti in entrata e in uscita esclusivamente per i client legacy (`< 113`), lasciando completamente intatto il flusso di dati per i giocatori moderni.
-* **Adattamento di Chunk e Mondo:** Conversione automatica dei subchunk moderni nel formato piatto di blocchi e biomi supportato da MCPE 0.15.x, rimappando gli ID dei blocchi successivi alla 0.15 per evitare crash del client.
-* **Compatibilità Chat e Comandi Legacy:** Traduzione bidirezionale dei messaggi ed esecuzione trasparente dei comandi inviati in formato testo semplice dai client 0.15.x.
-* **Configurazione Centralizzata:** Controllo completo sul comportamento del ponte, diagnostica dei pacchetti e impostazioni di compatibilità direttamente dal file `config.yml`.
+* **Ponte Diretto in Tempo Reale:** Intercetta e traduce i pacchetti in entrata e in uscita esclusivamente per i giocatori connessi da versioni legacy (`< 113`), lasciando intatto il flusso dei giocatori moderni.
+* **Filtri Dinamici Senza Consumo Eccessivo di RAM:** Sostituisce gli elenchi statici dell'inventario creativo per risparmiare memoria RAM e consentire gli oggetti validi del server, filtrando solo oggetti, varianti, uova generatrici o spawner successivi alla `0.14.x` (come guinzagli, osservatori, frecce con effetto, cavalli/asini/muli e armature per cavalli, husk/stray, targhette, cariche di fuoco o bastoni con carota).
+* **Inventari e Contenitori Stabilizzati:** Traduzione NBT degli oggetti, `windowId` e gestione degli slot per inventario creativo, incudini, bauli singoli/doppi, bauli trappola, tramogge e alambicchi.
+* **Adattamento di Chunk e Mondo:** Conversione automatica dei subchunk moderni nel formato piatto di blocchi e biomi supportato da MCPE `0.14.x`–`0.15.x`, rimappando gli ID incompatibili (inclusa l'estensione del pistone in assi di legno nella `0.14.x`) per prevenire crash lato client.
+* **Configurazione Centralizzata:** Controllo completo sul comportamento del ponte, diagnostica dei pacchetti e opzioni di compatibilità tramite `config.yml`.
 
 ---
 
 ## Installazione
 
 1. Scarica o compila il file `.jar` del plugin.
-2. Posiziona `CraftsmineNKM-1.0.0.jar` all'interno della cartella `plugins/` del tuo server **Nukkit-MOT**.
-3. Avvia o riavvia il server per generare il file di configurazione in `plugins/CraftsmineNKM/config.yml`.
-4. Assicurati che la verifica rigorosa della versione o di Xbox Live sia disattivata o regolata in `server.properties` se desideri consentire il libero accesso dai client classici 0.15.x.
+2. Posiziona `CraftsmineNKM-1.0.0.jar` nella cartella `plugins/` del tuo server **Nukkit-MOT**.
+3. Avvia o riavvia il server per generare `plugins/CraftsmineNKM/config.yml`.
+4. Assicurati che i controlli rigorosi di versione/Xbox Live siano disabilitati o regolati in `server.properties` se desideri consentire l'accesso libero ai client classici `0.14.x`–`0.15.x`.
 
 ---
 
@@ -56,23 +58,19 @@ mvn clean package
 ```
 
 L'artefatto compilato verrà generato in:
-```text
+
+```
 target/CraftsmineNKM-1.0.0.jar
 ```
 
----
+# Stato del Progetto e Note
+- Ottimizzato principalmente per MCPE `0.14.x` e `0.15.10` (Protocollo `84`) in ambienti minigiochi e mondi Overworld.
+- Si consiglia di limitare l'accesso alle dimensioni moderne (come il Nether aggiornato) o di utilizzare regole di rigenerazione rapida ([Fast Respawn](https://cloudburstmc.org/resources/fastrespawn.261/)) per garantire la massima stabilità sui dispositivi con risorse limitate.
 
-## Stato del Progetto e Note
+## Funzionalità che Causano Crash (Note)
+- Creazione di una mappa nella `0.15.x` (possibile problema a monte di `Nukkit-MOT`).
+- Dimensioni esterne alla dimensione principale (End, Nether).
 
-* Ottimizzato principalmente per **MCPE 0.15.10 (Protocollo 84)** in ambienti minigame e mondi Overworld.
-* Si consiglia di limitare l'accesso alle dimensioni moderne (come il Nether aggiornato) o di utilizzare regole di rientro rapido (*Fast Respawn*) per garantire la massima stabilità sui client con risorse limitate.
-
-## Caratteristiche che causano crash (note)
-- Rigenerazione
-- Apertura dell'inventario
-- Alcune entità
-- Dimensioni al di fuori della dimensione principale (End, Nether)
-## Caratteristiche mancanti
-- Comandi
-- Skin di altri giocatori
-- e altro ancora...
+## Bug e Funzionalità Mancanti
+- **Nella `0.15.x`:** Salute e fame non si sincronizzano correttamente.
+- **Nella `0.14.x`:** L'animazione di danno su sé stessi non viene mostrata al giocatore locale quando subisce danni (funziona sugli altri giocatori), il movimento fallisce occasionalmente all'ingresso (`1/2` volte) e in casi molto rari (`~1/300`) i giocatori scompaiono.
