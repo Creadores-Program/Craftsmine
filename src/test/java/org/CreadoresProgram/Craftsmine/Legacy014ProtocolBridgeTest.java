@@ -492,12 +492,12 @@ class Legacy014ProtocolBridgeTest {
                 new int[]{395, 0}, new int[]{396, 0}, new int[]{404, 0}, new int[]{407, 0}, new int[]{408, 0},
                 new int[]{410, 0}, new int[]{411, 0}, new int[]{412, 0}, new int[]{413, 0}, new int[]{414, 0},
                 new int[]{415, 0}, new int[]{457, 0}, new int[]{459, 0}, new int[]{460, 0}, new int[]{461, 0},
-                new int[]{462, 0}, new int[]{463, 0}, new int[]{466, 0},
+                new int[]{462, 0}, new int[]{463, 0}, new int[]{466, 0}, new int[]{329, 0},
                 // Spawn eggs de mobs nativos de 0.14.x (Nukkit-Retro entity/passive + entity/mob)
                 new int[]{383, 10}, new int[]{383, 11}, new int[]{383, 22}, new int[]{383, 33}, new int[]{383, 45});
         // 0.15.0+ (Pocket Edition v0.15.0 alpha + binario MySoft 81) y 1.0.x/1.1.x: EXCLUIDOS
         List<int[]> drop = List.of(
-                new int[]{262, 6}, new int[]{329, 0}, new int[]{385, 0},
+                new int[]{262, 6}, new int[]{385, 0},
                 new int[]{398, 0}, new int[]{416, 0}, new int[]{417, 0}, new int[]{418, 0}, new int[]{419, 0},
                 new int[]{420, 0}, new int[]{421, 0}, new int[]{423, 0}, new int[]{424, 0}, new int[]{427, 0},
                 new int[]{428, 0}, new int[]{429, 0}, new int[]{430, 0}, new int[]{431, 0},
@@ -610,10 +610,8 @@ class Legacy014ProtocolBridgeTest {
                 new LegacyStream.LegacySlot(403, 0, 1, mendingNbt, new String[0], new String[0]),
                 LegacyProtocol.PROTOCOL_70, true));
 
-        // Silla (329), barcas de madera (333:1..5) y puertas 427..431: exclusivos del binario 0.15.0
-        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
+        // barcas de madera (333:1..5) y puertas 427..431: exclusivos del binario 0.15.0
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
-        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, false).id());
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(329, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(427, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, true));
