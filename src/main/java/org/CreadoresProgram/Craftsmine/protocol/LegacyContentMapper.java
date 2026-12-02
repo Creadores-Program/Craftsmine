@@ -54,6 +54,10 @@ public final class LegacyContentMapper {
             // Nukkit-MOT Level.sendBlocks envia bl.getId() crudo a protocolos <= 201 y algunos bloques
             // modernos usan IDs internos >= 256 que tienen equivalente exacto en MCPE 0.15..1.1:
             switch (blockId) {
+                case 452 -> { // StoneCutter -> StoneCutterOld
+                    id = 245;
+                    m = 0;
+                }
                 case 472 -> { // PISTON_HEAD_STICKY (BlockID.java:428) -> PISTON_ARM_COLLISION (34)
                     // Nukkit-Retro coloca el brazo de ambos pistones como BlockPistonHead(this.meta) = 34
                     // (BlockPistonBase.java:202), meta = facing 0..5 sin bit sticky (BlockPistonHead.java:76-83);
