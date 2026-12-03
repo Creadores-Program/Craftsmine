@@ -784,9 +784,7 @@ public final class PacketTranslator {
         int face = in.readVarInt();
 
         if (dst.isBefore80()) {
-            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
-                    ? ((eid >>> 1) ^ -(eid & 1L))
-                    : eid;
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             int wireAction = action == 14 ? 13 : action;
             byte[] out = new byte[28];
             writeLongBE(out, 0, wireEid);
@@ -1877,7 +1875,7 @@ public final class PacketTranslator {
             // (zigzag sobre el UnsignedVarInt de Nukkit-MOT). Para el jugador local, MovePlayerPacket (0x9d)
             // debe usar ese mismo eid y MODE_RESET (1) al corregir/teletransportar posicion.
             boolean isLocalPlayer = state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId();
-            long wireEid = isLocalPlayer ? ((eid >>> 1) ^ -(eid & 1L)) : eid;
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             int wireMode = switch (mode) {
                 case 0 -> isLocalPlayer ? 1 : 0;
                 case 1, 2 -> 1; // MODE_RESET (1) / v113 MODE_TELEPORT (2) -> 0.14 MODE_RESET (1)
@@ -2151,9 +2149,7 @@ public final class PacketTranslator {
             // (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer/AddEntity usan
             // el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x solo reconoce el eid
             // recibido en StartGamePacket.
-            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
-                    ? ((eid >>> 1) ^ -(eid & 1L))
-                    : eid;
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             int wireAmplifier = Math.max(0, Math.min(255, amplifier));
             int wireDuration = eventId == 3 ? 0 : (duration < 0 ? Integer.MAX_VALUE : duration);
             byte[] pkt = new byte[17];
@@ -2259,9 +2255,7 @@ public final class PacketTranslator {
         int windowId = in.remaining() > 0 ? in.readByte() : 0;
 
         if (dst.isBefore80()) {
-            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
-                    ? ((eid >>> 1) ^ -(eid & 1L))
-                    : eid;
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             byte[] out = new byte[8 + legacy014SlotSize(item) + 2];
             writeLongBE(out, 0, wireEid);
             int p = writeLegacy014SlotTo(out, 8, item);
@@ -2285,9 +2279,7 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         if (dst.isBefore80()) {
-            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
-                    ? ((eid >>> 1) ^ -(eid & 1L))
-                    : eid;
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             LegacyStream.LegacySlot s0 = in.remaining() > 0
                     ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
                     : LegacyStream.LegacySlot.AIR;
@@ -2453,7 +2445,7 @@ public final class PacketTranslator {
         int action = in.readVarInt();
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         if (dst.isBefore80()) {
-            long wireEid = PacketTranslator.toLegacy014EntityId(dst, eid, state);
+            long wireEid = toLegacy014EntityId(dst, eid, state);
             byte[] out = new byte[9];
             out[0] = (byte) (action & 0xFF);
             writeLongBE(out, 1, wireEid);
