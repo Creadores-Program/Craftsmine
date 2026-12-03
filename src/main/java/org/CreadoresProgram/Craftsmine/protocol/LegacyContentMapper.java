@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.EntitySpawnInfo;
+import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
 
 /**
  * Mapeador integral de contenido multiversion para protocolos legados (80-112 -> 113):
@@ -1336,17 +1337,27 @@ public final class LegacyContentMapper {
     }
 
     public static PacketTranslator.OutboundResult translateEntityEventOutbound(byte[] v113Payload, LegacyProtocol dst) {
-        return translateEntityEventOutbound(v113Payload, dst, null);
+        return translateEntityEventOutbound(v113Payload, dst, null, null);
     }
 
-    /**
-     * Filtra y traduce EntityEventPacket (0x1c -> 0x18) evitando IDs de eventos desconocidos en 0.15.x
-     * y eventos incompatibles con entidades reemplazadas.
-     */
     public static PacketTranslator.OutboundResult translateEntityEventOutbound(
             byte[] v113Payload,
             LegacyProtocol dst,
             EntitySpawnInfo spawnInfo
+    ) {
+        return translateEntityEventOutbound(v113Payload, dst, spawnInfo, null);
+    }
+
+    /**
+     * Filtra y traduce EntityEventPacket (0x1c -> 0xA4 en 0.14.x / 0x18 en 0.15.x / 0x1D en 0.16+)
+     * evitando IDs de eventos desconocidos en <= 0.15.x y ajustando el entityRuntimeId local al
+     * wireEid de StartGamePacket (0x95) en 0.14.x para reproducir la animacion de golpe/muerte.
+     */
+    public static PacketTranslator.OutboundResult translateEntityEventOutbound(
+            byte[] v113Payload,
+            LegacyProtocol dst,
+            EntitySpawnInfo spawnInfo,
+            LegacySessionState state
     ) {
         LegacyStream in = LegacyStream.reader(v113Payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
@@ -1377,9 +1388,11 @@ public final class LegacyContentMapper {
             return PacketTranslator.OutboundResult.drop(false);
         }
 
+        long wireEid = PacketTranslator.toLegacy014EntityId(dst, eid, state);
+
         LegacyStream out = LegacyStream.writer(16);
         out.writeByte(legacyId & 0xFF);
-        out.writeEntityRuntimeId(dst, eid);
+        out.writeEntityRuntimeId(dst, wireEid);
         out.writeByte(event);
         if (!dst.isBefore90()) {
             out.writeVarInt(data);
