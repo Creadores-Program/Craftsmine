@@ -281,7 +281,7 @@ public final class PacketTranslator {
             }
             case 0x1c -> {
                 EntitySpawnInfo spawnInfo = resolveEntitySpawnInfo(payload, state, true);
-                return LegacyContentMapper.translateEntityEventOutbound(payload, target, spawnInfo);
+                return LegacyContentMapper.translateEntityEventOutbound(payload, target, spawnInfo, state);
             }
             case 0x1d -> {
                 return translateMobEffectOutboundResult(payload, target, state);
@@ -349,7 +349,7 @@ public final class PacketTranslator {
             case 0x24 -> translatePlayerActionOutbound(payload, target, state);
             case 0x26 -> translateHurtArmorOutbound(payload, target);
             case 0x27 -> translateSetEntityDataOutbound(payload, target, state);
-            case 0x28 -> translateSetEntityMotionOutbound(payload, target);
+            case 0x28 -> translateSetEntityMotionOutbound(payload, target, state);
             case 0x2a -> translateSetHealthOutbound(payload, target);
             case 0x2b -> translateSetSpawnPositionOutbound(payload, target);
             case 0x2c -> translateAnimateOutbound(payload, target, state);
@@ -379,6 +379,19 @@ public final class PacketTranslator {
         result[0] = (byte) (legacyId & 0xFF);
         System.arraycopy(translatedPayload, 0, result, 1, translatedPayload.length);
         return OutboundResult.forward(result);
+    }
+
+    /**
+     * En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
+     * (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer (0x96) y
+     * AddEntity (0x98) usan el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x
+     * solo reconoce el wireEid recibido en StartGamePacket.
+     */
+    public static long toLegacy014EntityId(LegacyProtocol dst, long eid, LegacySessionState state) {
+        if (dst != null && dst.isBefore80() && state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId()) {
+            return (eid >>> 1) ^ -(eid & 1L);
+        }
+        return eid;
     }
 
     private static EntitySpawnInfo resolveEntitySpawnInfo(byte[] v113Payload, LegacySessionState state, boolean runtimeId) {
@@ -2365,18 +2378,20 @@ public final class PacketTranslator {
         // el cliente aplique la metadata a la entidad correcta.
         long eid = in.readUnsignedVarLong();
         EntitySpawnInfo spawnInfo = state != null ? state.getEntity(eid) : null;
+        long wireEid = toLegacy014EntityId(dst, eid, state);
         LegacyStream out = LegacyStream.writer(64);
-        out.writeEntityRuntimeId(dst, eid);
+        out.writeEntityRuntimeId(dst, wireEid);
         out.writeBytes(LegacyContentMapper.translateMetadataOutbound(in, dst, spawnInfo));
         return out.toByteArray();
     }
 
-    private static byte[] translateSetEntityMotionOutbound(byte[] payload, LegacyProtocol dst) {
+    private static byte[] translateSetEntityMotionOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         float[] motion = in.readVector3(LegacyProtocol.PROTOCOL_113);
+        long wireEid = toLegacy014EntityId(dst, eid, state);
         LegacyStream out = LegacyStream.writer(24);
-        out.writeEntityRuntimeId(dst, eid);
+        out.writeEntityRuntimeId(dst, wireEid);
         out.writeVector3(dst, motion[0], motion[1], motion[2]);
         return out.toByteArray();
     }
