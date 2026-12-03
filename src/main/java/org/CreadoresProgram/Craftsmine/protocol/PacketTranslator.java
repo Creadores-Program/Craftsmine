@@ -2453,9 +2453,7 @@ public final class PacketTranslator {
         int action = in.readVarInt();
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         if (dst.isBefore80()) {
-            long wireEid = (state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId())
-                    ? ((eid >>> 1) ^ -(eid & 1L))
-                    : eid;
+            long wireEid = PacketTranslator.toLegacy014EntityId(dst, eid, state);
             byte[] out = new byte[9];
             out[0] = (byte) (action & 0xFF);
             writeLongBE(out, 1, wireEid);
