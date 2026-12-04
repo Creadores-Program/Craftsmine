@@ -843,7 +843,12 @@ public final class LegacyContentMapper {
                 case 26 -> { // DATA_PLAYER_FLAGS (v113 wire key 26 -> 0.15 key 16 byte)
                     int pf = readMetaAsInt(in, type);
                     wroteSleepFlag = true;
-                    sleepFlagActive = (pf & 1) != 0;
+                    // DATA_PLAYER_FLAG_SLEEP = 1 => BIT 1 (pf & 2), NO bit 0 (Nukkit-Retro
+                    // EntityHuman.java:23-24, Nukkit-MOT EntityHuman.java:28, MySoft Entity.php:160,
+                    // Multiversion-014 Entity.php:52-53: setDataFlag hace flags ^= 1 << id => pf=2).
+                    // Leer el bit equivocado (pf & 1) hacia que sleepFlagActive=false al DORMIR
+                    // (pf=2) y sintetizaba cama (0,0,0) junto al bit de dormir (crash 0.14).
+                    sleepFlagActive = (pf & (1 << 1)) != 0;
                     out.writeByte((DATA_TYPE_BYTE << 5) | 16);
                     out.writeByte(pf);
                 }
@@ -913,11 +918,12 @@ public final class LegacyContentMapper {
                 writeLegacyMetaString(out, "");
             }
             // Al despertar, Nukkit-MOT elimina DATA_PLAYER_BED_POSITION (Player.java:2241) y solo
-            // envia DATA_PLAYER_FLAGS sin el bit sleep, mientras Nukkit-Retro envia explicitamente
-            // key 17 = (0,0,0) (Player.stopSleep, Player.java:1117-1118): sintetizar la limpieza
-            // unicamente cuando la bandera de dormir llega inactiva y el dump no trae cama.
-            // Nunca sintetizar para otros casos: Nukkit-Retro no escribe key 17 para entidades
-            // que no son jugadores ni para dumps sin bandera de dormir (Binary.java:159-162).
+            // envia el delta de DATA_PLAYER_FLAGS sin el bit sleep, mientras Nukkit-Retro envia
+            // explicitamente key 17 = (0,0,0) (Player.stopSleep, Player.java:1117-1118): sintetizar
+            // la limpieza unicamente cuando la bandera de dormir llega INACTIVA (bit 1: pf & 2) y
+            // el dump no trae cama. Nunca sintetizar para otros casos: Nukkit-Retro no escribe
+            // key 17 para entidades que no son jugadores ni para dumps sin bandera de dormir
+            // (Binary.java:159-162).
             if (!wroteBedPos && wroteSleepFlag && !sleepFlagActive) {
                 out.writeByte((DATA_TYPE_POS << 5) | 17);
                 out.writeIntLE(0);
@@ -930,6 +936,19 @@ public final class LegacyContentMapper {
             out.writeLongLE(leadHolderEid);
             out.writeByte((DATA_TYPE_BYTE << 5) | 24);
             out.writeByte(leashed ? 1 : 0);
+        } else if (dst.isBefore90()) {
+            // 0.15.x (80-84): Nukkit-Retro usa writeLegacyMetadata para TODOS los protocolos < 0.16
+            // (0.14 y 0.15, Binary.java:80-83) y su stopSleep difunde key 17 = (0,0,0) tambien a 0.15
+            // (Player.java:1117-1118); MySoft igual (setBlockPos(DATA_PLAYER_BED_POSITION, null) ->
+            // (0,0,0) en pre90, Player.php:1586 + NetworkBinaryStream.php:949-955). Sintetizar la
+            // limpieza de la cama al despertar tambien para 0.15, solo con bandera de dormir
+            // inactiva (bit 1: pf & 2) y sin cama en el dump.
+            if (!wroteBedPos && wroteSleepFlag && !sleepFlagActive) {
+                out.writeByte((DATA_TYPE_POS << 5) | 17);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+            }
         }
         out.writeByte(0x7F); // Terminador 0.15.x
         return out.toByteArray();
