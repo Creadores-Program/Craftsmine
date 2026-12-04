@@ -28,6 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  *   compartido por 0.14/0.15; MySoft Player.php:1586 + NetworkBinaryStream.php:949-955).
  * - 0.15.x (80-84): la cama no debe duplicarse en Y ni desincronizar el dump.
  * - 0.14.x (41-70): terceros dormidos byte-exactos; los dumps de mobs NUNCA reciben la key 17.
+ * - Nametag PRESERVADO en deltas 0.14.x: NUNCA sintetizar nametag="" cuando el dump no trae la
+ *   key 4 (los dumps completos de Nukkit-MOT SIEMPRE la incluyen, Entity.java:480-487). Los
+ *   deltas (efectos -> keys 8/9, Entity.java:1202-1213) borraban el nametag del cliente
+ *   (Nukkit-Retro escribe el nametag ACTUAL del mapa en cada dump, Binary.java:143; el proxy
+ *   Multiversion-014 p70 Binary.php:55-64 escribe solo las keys presentes).
  */
 class SleepMetadataOutboundTest {
 
@@ -153,8 +158,8 @@ class SleepMetadataOutboundTest {
             assertEquals(0x02, r.readByte());  // bit 1 = SLEEP activo
             assertEquals(0x21, r.readByte());   // default air=300
             assertEquals(300, r.readSignedShortLE());
-            assertEquals(0x82, r.readByte());   // default nametag=""
-            assertEquals(0, r.readShortLE());
+            // SIN default nametag="": el delta de dormir no debe borrar el nametag del cliente
+            // 0.14.x (bug: al actualizar metadata/efectos desaparecian los nametags).
             assertEquals(0xF7, r.readByte());   // leadHolder=-1
             assertEquals(-1L, r.readLongLE());
             assertEquals(0x18, r.readByte());   // lead=0
@@ -179,7 +184,8 @@ class SleepMetadataOutboundTest {
 
     @Test
     void bedPosDeltaTranslatesRealBedFor014And015() {
-        // Delta #1 al tocar la cama: solo key 28. 0.14 recibe la cama REAL + defaults,
+        // Delta #1 al tocar la cama: solo key 28. 0.14 recibe la cama REAL + defaults (SIN nametag
+        // default: el delta no trae la key 4 y escribir "" borraria el nametag del cliente),
         // 0.15 solo la cama real. Ninguno recibe (0,0,0).
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
@@ -195,8 +201,6 @@ class SleepMetadataOutboundTest {
             assertEquals(-140, r.readIntLE());
             assertEquals(0x21, r.readByte());   // default air
             assertEquals(300, r.readSignedShortLE());
-            assertEquals(0x82, r.readByte());   // default nametag
-            assertEquals(0, r.readShortLE());
             assertEquals(0xF7, r.readByte());
             assertEquals(-1L, r.readLongLE());
             assertEquals(0x18, r.readByte());
@@ -227,7 +231,8 @@ class SleepMetadataOutboundTest {
         // dump desincronizado, ubicando al jugador en otra posicion ("desfasada/tronchada").
         // Formato esperado (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:136-171):
         // keys 0,3,4,15 (flags y derivadas), 16 (flags jugador), 17 (cama 3 x LInt),
-        // defaults 1 (air=300), 2 (nametag=""), 23 (leadHolder=-1), 24 (lead=0) + 0x7F.
+        // defaults 1 (air=300), 23 (leadHolder=-1), 24 (lead=0) + 0x7F. SIN key 2: el dump
+        // no trae DATA_NAMETAG (key 4) y el nametag default borraria el ya renderizado.
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
@@ -252,8 +257,6 @@ class SleepMetadataOutboundTest {
             assertEquals(-140, r.readIntLE());
             assertEquals(0x21, r.readByte());   // (SHORT << 5) | 1 default air=300
             assertEquals(300, r.readSignedShortLE());
-            assertEquals(0x82, r.readByte());   // (STRING << 5) | 2 default nametag=""
-            assertEquals(0, r.readShortLE());
             assertEquals(0xF7, r.readByte());   // (LONG << 5) | 23 leadHolder
             assertEquals(-1L, r.readLongLE());
             assertEquals(0x18, r.readByte());   // (BYTE << 5) | 24 lead
@@ -269,8 +272,10 @@ class SleepMetadataOutboundTest {
         // solo el delta de DATA_PLAYER_FLAGS sin el bit sleep (count=1), mientras Nukkit-Retro
         // envia explicitamente key 17 = (0,0,0) (Player.stopSleep, Player.java:1117-1118) MAS
         // las keys obligatorias de writeLegacyMetadata en cada paquete (Binary.java:142-143,
-        // 165-167). El gating por "count >= 4" sintetizaba la cama pero SUPRIMIA air/nametag/
-        // leadHolder/lead en los deltas: debe sintetizarse (0,0,0) SIN perder los defaults.
+        // 165-167) - PERO el nametag con su valor ACTUAL del mapa (Binary.java:143), nunca
+        // vacio. El gating por "count >= 4" suprimia la cama en los deltas; el default
+        // nametag="" borraba el nametag ya renderizado: se sintetiza (0,0,0) con air/leadHolder/
+        // lead y SIN nametag default.
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
@@ -283,8 +288,7 @@ class SleepMetadataOutboundTest {
             assertEquals(0x00, r.readByte());   // bit sleep LIMPIO
             assertEquals(0x21, r.readByte());   // default air=300 PRESENTE en el delta
             assertEquals(300, r.readSignedShortLE());
-            assertEquals(0x82, r.readByte());   // default nametag=""
-            assertEquals(0, r.readShortLE());
+            // SIN default nametag="": el delta de despertar no debe borrar el nametag
             assertEquals(0xD1, r.readByte());   // cama sintetizada (0,0,0)
             assertEquals(0, r.readIntLE());
             assertEquals(0, r.readIntLE());
@@ -318,6 +322,95 @@ class SleepMetadataOutboundTest {
             assertEquals(0, r.readIntLE());
             assertEquals(0, r.readIntLE());
             assertEquals(0, r.readIntLE());
+            assertEquals(0x7F, r.readByte());
+            assertEquals(0, r.remaining());
+        }
+    }
+
+    @Test
+    void effectsDeltaMustNotEraseNametagFor014() {
+        // REGRESION DEL BUG DEL NAMETAG (0.14.x): "al actualizar el metadata y/o efectos
+        // desaparecen los nametags de los jugadores/entidades". Al aplicar/quitar un efecto,
+        // Nukkit-MOT difunde DELTAS con SOLO la key cambiada (Entity.setDataProperty,
+        // Entity.java:3506-3524: nuevo EntityMetadata con una sola propiedad):
+        // DATA_POTION_COLOR=8 (Entity.java:1208) y DATA_POTION_AMBIENT=9 (Entity.java:1209).
+        // El default nametag="" se disparaba exactamente en esos deltas (los dumps completos
+        // SIEMPRE traen la key 4, Entity.java:480-487) y borraba el nametag del cliente
+        // 0.14.x. Nukkit-Retro escribe el nametag ACTUAL del mapa en cada dump (Binary.java:143,
+        // getStringMetadata(map, DATA_NAMETAG, "")), nunca lo vacia; el proxy VeoZax para
+        // 0.14 escribe solo las keys presentes (Multiversion-014 p70 Binary.php:55-64).
+        // Ningun protocolo pre90 debe recibir la key 2 (0x82) en estos deltas.
+        for (int proto : P014) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+
+            // Delta real #1 de efecto: solo DATA_POTION_COLOR (8) con el color ARGB.
+            LegacyStream wc = LegacyStream.writer(16);
+            wc.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+            wc.writeUnsignedVarInt(7);
+            wc.writeUnsignedVarInt(1);
+            wc.writeUnsignedVarInt(8);  // DATA_POTION_COLOR (v113 key 8, Entity.java:100)
+            wc.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_INT);
+            wc.writeVarInt((0 << 16) + (255 << 8) + 0); // verde, como Entity.java:1208 (r<<16)+(g<<8)+b
+            PacketTranslator.OutboundResult outC = PacketTranslator.translateOutbound(
+                    wc.toByteArray(), target, true, null, null);
+            assertFalse(outC.suppress());
+            LegacyStream rc = LegacyStream.reader(outC.legacyPacket());
+            assertEquals(0xAD, rc.readByte());
+            assertEquals(7L, rc.readLongBE());
+            assertEquals(0x47, rc.readByte());   // (INT << 5) | 7 = color de pocion 0.15
+            assertEquals(65280, rc.readIntLE());
+            assertEquals(0x21, rc.readByte());   // default air=300
+            assertEquals(300, rc.readSignedShortLE());
+            assertEquals(0xF7, rc.readByte());   // leadHolder=-1
+            assertEquals(-1L, rc.readLongLE());
+            assertEquals(0x18, rc.readByte());   // lead=0
+            assertEquals(0x00, rc.readByte());
+            assertEquals(0x7F, rc.readByte());   // terminador: SIN key 2 (nametag)
+            assertEquals(0, rc.remaining());
+
+            // Delta real #2 de efecto: solo DATA_POTION_AMBIENT (9).
+            LegacyStream wa = LegacyStream.writer(16);
+            wa.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+            wa.writeUnsignedVarInt(7);
+            wa.writeUnsignedVarInt(1);
+            wa.writeUnsignedVarInt(9);  // DATA_POTION_AMBIENT (v113 key 9, Entity.java:101)
+            wa.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
+            wa.writeByte(1);            // ambient
+            PacketTranslator.OutboundResult outA = PacketTranslator.translateOutbound(
+                    wa.toByteArray(), target, true, null, null);
+            assertFalse(outA.suppress());
+            LegacyStream ra = LegacyStream.reader(outA.legacyPacket());
+            assertEquals(0xAD, ra.readByte());
+            assertEquals(7L, ra.readLongBE());
+            assertEquals(0x08, ra.readByte());   // (BYTE << 5) | 8 = ambient 0.15
+            assertEquals(1, ra.readByte());
+            assertEquals(0x21, ra.readByte());   // default air=300
+            assertEquals(300, ra.readSignedShortLE());
+            assertEquals(0xF7, ra.readByte());   // leadHolder=-1
+            assertEquals(-1L, ra.readLongLE());
+            assertEquals(0x18, ra.readByte());   // lead=0
+            assertEquals(0x00, ra.readByte());
+            assertEquals(0x7F, ra.readByte());   // terminador: SIN key 2 (nametag)
+            assertEquals(0, ra.remaining());
+        }
+        // 0.15.x (80-84) nunca tuvo el default: color/ambient + terminador, nada mas.
+        for (int proto : P015) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            LegacyStream wc = LegacyStream.writer(16);
+            wc.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+            wc.writeUnsignedVarInt(7);
+            wc.writeUnsignedVarInt(1);
+            wc.writeUnsignedVarInt(8);
+            wc.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_INT);
+            wc.writeVarInt(65280);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    wc.toByteArray(), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0x22, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0x47, r.readByte());   // color de pocion
+            assertEquals(65280, r.readIntLE());
             assertEquals(0x7F, r.readByte());
             assertEquals(0, r.remaining());
         }
