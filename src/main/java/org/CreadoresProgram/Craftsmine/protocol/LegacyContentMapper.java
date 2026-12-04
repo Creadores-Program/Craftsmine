@@ -755,11 +755,13 @@ public final class LegacyContentMapper {
         boolean replaced = spawnInfo != null && spawnInfo.isReplaced();
         int mappedType = spawnInfo != null ? spawnInfo.mappedType() : -1;
         // 0.14.x (41-70): Nukkit-Retro Binary.writeLegacyMetadata (Binary.java:147-181) SIEMPRE escribe
-        // los keys 0,1,2,3,4,15,23,24 (air=300, nametag="", leadHolder=-1, lead=0) y SOLO admite esos
+        // los keys 0,1,2,3,4,15,23,24 (air, nametag ACTUAL, leadHolder, lead) y SOLO admite esos
         // keys (mas los opcionales 7,8,16,17); keys 14/18/19/20/21 son de 0.15.x y se omiten.
         boolean pre80 = dst.isBefore80();
         boolean wroteAir = false;
-        boolean wroteNametag = false;
+        boolean wroteBedPos = false;
+        boolean sleepFlagActive = false;
+        boolean wroteSleepFlag = false;
         long leadHolderEid = -1L;
         boolean leashed = false;
 
@@ -816,7 +818,6 @@ public final class LegacyContentMapper {
                 }
                 case 4 -> { // DATA_NAMETAG (v113 key 4 string -> 0.15 key 2 string)
                     String tag = readMetaAsString(in, type);
-                    wroteNametag = true;
                     out.writeByte((DATA_TYPE_STRING << 5) | 2);
                     writeLegacyMetaString(out, tag);
                 }
@@ -839,12 +840,25 @@ public final class LegacyContentMapper {
                 }
                 case 26 -> { // DATA_PLAYER_FLAGS (v113 wire key 26 -> 0.15 key 16 byte)
                     int pf = readMetaAsInt(in, type);
+                    wroteSleepFlag = true;
+                    // DATA_PLAYER_FLAG_SLEEP = 1 => BIT 1 (pf & 2), NO bit 0 (Nukkit-Retro
+                    // EntityHuman.java:23-24, Nukkit-MOT EntityHuman.java:28, MySoft Entity.php:160,
+                    // Multiversion-014 Entity.php:52-53: setDataFlag hace flags ^= 1 << id => pf=2).
+                    // Leer el bit equivocado (pf & 1) hacia que sleepFlagActive=false al DORMIR
+                    // (pf=2) y sintetizaba cama (0,0,0) junto al bit de dormir (crash 0.14).
+                    sleepFlagActive = (pf & (1 << 1)) != 0;
                     out.writeByte((DATA_TYPE_BYTE << 5) | 16);
                     out.writeByte(pf);
                 }
                 case 28 -> { // DATA_PLAYER_BED_POSITION (v113 wire key 28 -> 0.15 key 17 pos)
                     if (type == DATA_TYPE_POS) {
+                        // v113 POS = 3 x putVarInt zigzag (Nukkit-MOT Binary.writeMetadata,
+                        // Binary.java:243-248 + VarInt.writeVarInt zigzag, VarInt.java:174-176).
+                        // NO leer y como byte: para y=68 el varint zigzag es 136 -> 0x88 0x01
+                        // (2 bytes), y quedaria duplicado y el 0x01 residual desincronizaria
+                        // el resto del dump (posicion "lejos/hacia arriba/desfasada").
                         int[] bp = in.readSignedBlockPosition(LegacyProtocol.PROTOCOL_113);
+                        wroteBedPos = true;
                         out.writeByte((DATA_TYPE_POS << 5) | 17);
                         out.writeIntLE(bp[0]);
                         out.writeIntLE(bp[1]);
@@ -887,15 +901,38 @@ public final class LegacyContentMapper {
             }
         }
         if (pre80) {
-            // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:147-181):
-            // air=300 (LShort), nametag="" (LShort+bytes), leadHolder=-1 (LLong) y lead=leashed (byte).
+            // Defaults de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:136-171):
+            // en CADA dump se escribe air=300 (LShort) si no vino, y leadHolder=-1 (LLong) y
+            // lead=leashed (byte) SIEMPRE.
+            //
+            // NUNCA sintetizar nametag="" (key 2) cuando el dump no trae la key 4. Los dumps
+            // completos de Nukkit-MOT SIEMPRE incluyen DATA_NAMETAG (Entity.java:480-487,
+            // .putString(DATA_NAMETAG, "")), de modo que este default solo se disparaba en los
+            // DELTAS de setDataProperty (Nukkit-MOT Entity.java:3506-3524 manda SOLO la key
+            // cambiada: efectos -> keys 8/9 solas, Entity.java:1202-1213; dormir -> key 26).
+            // Un servidor 0.14 real escribe en cada dump el nametag ACTUAL de la entidad leido
+            // de su mapa (Nukkit-Retro Binary.java:143, getStringMetadata(map, DATA_NAMETAG, "")),
+            // nunca lo vacia en un delta; el proxy no conoce ese valor en el delta y escribir ""
+            // BORRA el nametag ya renderizado del cliente 0.14.x (bug: al actualizar metadata
+            // y/o efectos desaparecen los nametags). Referencia de proxy para 0.14.x con el
+            // mismo caso de uso: Multiversion-014 (VeoZax) p70 Binary.php:55-64, writeMetadata
+            // escribe SOLO las keys presentes en el dump, sin defaults inyectados.
             if (!wroteAir) {
                 out.writeByte((DATA_TYPE_SHORT << 5) | 1);
                 out.writeShortLE(300);
             }
-            if (!wroteNametag) {
-                out.writeByte((DATA_TYPE_STRING << 5) | 2);
-                writeLegacyMetaString(out, "");
+            // Al despertar, Nukkit-MOT elimina DATA_PLAYER_BED_POSITION (Player.java:2241) y solo
+            // envia el delta de DATA_PLAYER_FLAGS sin el bit sleep, mientras Nukkit-Retro envia
+            // explicitamente key 17 = (0,0,0) (Player.stopSleep, Player.java:1117-1118): sintetizar
+            // la limpieza unicamente cuando la bandera de dormir llega INACTIVA (bit 1: pf & 2) y
+            // el dump no trae cama. Nunca sintetizar para otros casos: Nukkit-Retro no escribe
+            // key 17 para entidades que no son jugadores ni para dumps sin bandera de dormir
+            // (Binary.java:159-162).
+            if (!wroteBedPos && wroteSleepFlag && !sleepFlagActive) {
+                out.writeByte((DATA_TYPE_POS << 5) | 17);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
             }
             // leadHolder (23, LLong) y lead (24, byte) se escriben SIEMPRE en 0.14.x
             // (ninguna rama inline los emite para pre80).
@@ -903,6 +940,19 @@ public final class LegacyContentMapper {
             out.writeLongLE(leadHolderEid);
             out.writeByte((DATA_TYPE_BYTE << 5) | 24);
             out.writeByte(leashed ? 1 : 0);
+        } else if (dst.isBefore90()) {
+            // 0.15.x (80-84): Nukkit-Retro usa writeLegacyMetadata para TODOS los protocolos < 0.16
+            // (0.14 y 0.15, Binary.java:80-83) y su stopSleep difunde key 17 = (0,0,0) tambien a 0.15
+            // (Player.java:1117-1118); MySoft igual (setBlockPos(DATA_PLAYER_BED_POSITION, null) ->
+            // (0,0,0) en pre90, Player.php:1586 + NetworkBinaryStream.php:949-955). Sintetizar la
+            // limpieza de la cama al despertar tambien para 0.15, solo con bandera de dormir
+            // inactiva (bit 1: pf & 2) y sin cama en el dump.
+            if (!wroteBedPos && wroteSleepFlag && !sleepFlagActive) {
+                out.writeByte((DATA_TYPE_POS << 5) | 17);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+            }
         }
         out.writeByte(0x7F); // Terminador 0.15.x
         return out.toByteArray();
