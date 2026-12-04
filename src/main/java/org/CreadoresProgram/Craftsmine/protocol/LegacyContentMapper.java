@@ -760,6 +760,9 @@ public final class LegacyContentMapper {
         boolean pre80 = dst.isBefore80();
         boolean wroteAir = false;
         boolean wroteNametag = false;
+        boolean wroteBedPos = false;
+        boolean sleepFlagActive = false;
+        boolean wroteSleepFlag = false;
         long leadHolderEid = -1L;
         boolean leashed = false;
 
@@ -839,16 +842,21 @@ public final class LegacyContentMapper {
                 }
                 case 26 -> { // DATA_PLAYER_FLAGS (v113 wire key 26 -> 0.15 key 16 byte)
                     int pf = readMetaAsInt(in, type);
+                    wroteSleepFlag = true;
+                    sleepFlagActive = (pf & 1) != 0;
                     out.writeByte((DATA_TYPE_BYTE << 5) | 16);
                     out.writeByte(pf);
                 }
                 case 28 -> { // DATA_PLAYER_BED_POSITION (v113 wire key 28 -> 0.15 key 17 pos)
                     if (type == DATA_TYPE_POS) {
-                        int[] bp = in.readSignedBlockPosition(LegacyProtocol.PROTOCOL_113);
+                        int x = in.readVarInt();
+                        int y = in.readByte();
+                        int z = in.readVarInt();
+                        wroteBedPos = true;
                         out.writeByte((DATA_TYPE_POS << 5) | 17);
-                        out.writeIntLE(bp[0]);
-                        out.writeIntLE(bp[1]);
-                        out.writeIntLE(bp[2]);
+                        out.writeIntLE(x);
+                        out.writeIntLE(y);
+                        out.writeIntLE(z);
                     } else {
                         skipMetaValue(in, type);
                     }
@@ -889,20 +897,30 @@ public final class LegacyContentMapper {
         if (pre80) {
             // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:147-181):
             // air=300 (LShort), nametag="" (LShort+bytes), leadHolder=-1 (LLong) y lead=leashed (byte).
-            if (!wroteAir) {
-                out.writeByte((DATA_TYPE_SHORT << 5) | 1);
-                out.writeShortLE(300);
+            if (count >= 4 || wroteAir) {
+                if (!wroteAir) {
+                    out.writeByte((DATA_TYPE_SHORT << 5) | 1);
+                    out.writeShortLE(300);
+                }
             }
-            if (!wroteNametag) {
-                out.writeByte((DATA_TYPE_STRING << 5) | 2);
-                writeLegacyMetaString(out, "");
+            if (count >= 4 || wroteNametag) {
+                if (!wroteNametag) {
+                    out.writeByte((DATA_TYPE_STRING << 5) | 2);
+                    writeLegacyMetaString(out, "");
+                }
             }
-            // leadHolder (23, LLong) y lead (24, byte) se escriben SIEMPRE en 0.14.x
-            // (ninguna rama inline los emite para pre80).
-            out.writeByte((DATA_TYPE_LONG << 5) | 23);
-            out.writeLongLE(leadHolderEid);
-            out.writeByte((DATA_TYPE_BYTE << 5) | 24);
-            out.writeByte(leashed ? 1 : 0);
+            if (!wroteBedPos && (count >= 4 || (wroteSleepFlag && !sleepFlagActive))) {
+                out.writeByte((DATA_TYPE_POS << 5) | 17);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+                out.writeIntLE(0);
+            }
+            if (count >= 4) {
+                out.writeByte((DATA_TYPE_LONG << 5) | 23);
+                out.writeLongLE(leadHolderEid);
+                out.writeByte((DATA_TYPE_BYTE << 5) | 24);
+                out.writeByte(leashed ? 1 : 0);
+            }
         }
         out.writeByte(0x7F); // Terminador 0.15.x
         return out.toByteArray();
