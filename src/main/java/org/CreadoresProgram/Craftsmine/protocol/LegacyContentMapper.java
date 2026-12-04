@@ -849,14 +849,17 @@ public final class LegacyContentMapper {
                 }
                 case 28 -> { // DATA_PLAYER_BED_POSITION (v113 wire key 28 -> 0.15 key 17 pos)
                     if (type == DATA_TYPE_POS) {
-                        int x = in.readVarInt();
-                        int y = in.readByte();
-                        int z = in.readVarInt();
+                        // v113 POS = 3 x putVarInt zigzag (Nukkit-MOT Binary.writeMetadata,
+                        // Binary.java:243-248 + VarInt.writeVarInt zigzag, VarInt.java:174-176).
+                        // NO leer y como byte: para y=68 el varint zigzag es 136 -> 0x88 0x01
+                        // (2 bytes), y quedaria duplicado y el 0x01 residual desincronizaria
+                        // el resto del dump (posicion "lejos/hacia arriba/desfasada").
+                        int[] bp = in.readSignedBlockPosition(LegacyProtocol.PROTOCOL_113);
                         wroteBedPos = true;
                         out.writeByte((DATA_TYPE_POS << 5) | 17);
-                        out.writeIntLE(x);
-                        out.writeIntLE(y);
-                        out.writeIntLE(z);
+                        out.writeIntLE(bp[0]);
+                        out.writeIntLE(bp[1]);
+                        out.writeIntLE(bp[2]);
                     } else {
                         skipMetaValue(in, type);
                     }
@@ -895,32 +898,38 @@ public final class LegacyContentMapper {
             }
         }
         if (pre80) {
-            // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:147-181):
-            // air=300 (LShort), nametag="" (LShort+bytes), leadHolder=-1 (LLong) y lead=leashed (byte).
-            if (count >= 4 || wroteAir) {
-                if (!wroteAir) {
-                    out.writeByte((DATA_TYPE_SHORT << 5) | 1);
-                    out.writeShortLE(300);
-                }
+            // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:136-171):
+            // en CADA dump (completo o delta) se escriben air=300 (LShort) y nametag="" (LShort+bytes)
+            // si no vinieron, y leadHolder=-1 (LLong) y lead=leashed (byte) SIEMPRE. No gatear por
+            // count: Nukkit-Retro envia deltas (Entity.java:1894-1899) pero su writeLegacyMetadata
+            // rellena las keys obligatorias tambien en deltas (suprimirlas desincroniza el estado
+            // del cliente 0.14.x).
+            if (!wroteAir) {
+                out.writeByte((DATA_TYPE_SHORT << 5) | 1);
+                out.writeShortLE(300);
             }
-            if (count >= 4 || wroteNametag) {
-                if (!wroteNametag) {
-                    out.writeByte((DATA_TYPE_STRING << 5) | 2);
-                    writeLegacyMetaString(out, "");
-                }
+            if (!wroteNametag) {
+                out.writeByte((DATA_TYPE_STRING << 5) | 2);
+                writeLegacyMetaString(out, "");
             }
-            if (!wroteBedPos && (count >= 4 || (wroteSleepFlag && !sleepFlagActive))) {
+            // Al despertar, Nukkit-MOT elimina DATA_PLAYER_BED_POSITION (Player.java:2241) y solo
+            // envia DATA_PLAYER_FLAGS sin el bit sleep, mientras Nukkit-Retro envia explicitamente
+            // key 17 = (0,0,0) (Player.stopSleep, Player.java:1117-1118): sintetizar la limpieza
+            // unicamente cuando la bandera de dormir llega inactiva y el dump no trae cama.
+            // Nunca sintetizar para otros casos: Nukkit-Retro no escribe key 17 para entidades
+            // que no son jugadores ni para dumps sin bandera de dormir (Binary.java:159-162).
+            if (!wroteBedPos && wroteSleepFlag && !sleepFlagActive) {
                 out.writeByte((DATA_TYPE_POS << 5) | 17);
                 out.writeIntLE(0);
                 out.writeIntLE(0);
                 out.writeIntLE(0);
             }
-            if (count >= 4) {
-                out.writeByte((DATA_TYPE_LONG << 5) | 23);
-                out.writeLongLE(leadHolderEid);
-                out.writeByte((DATA_TYPE_BYTE << 5) | 24);
-                out.writeByte(leashed ? 1 : 0);
-            }
+            // leadHolder (23, LLong) y lead (24, byte) se escriben SIEMPRE en 0.14.x
+            // (ninguna rama inline los emite para pre80).
+            out.writeByte((DATA_TYPE_LONG << 5) | 23);
+            out.writeLongLE(leadHolderEid);
+            out.writeByte((DATA_TYPE_BYTE << 5) | 24);
+            out.writeByte(leashed ? 1 : 0);
         }
         out.writeByte(0x7F); // Terminador 0.15.x
         return out.toByteArray();
