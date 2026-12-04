@@ -14,15 +14,25 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * Regresion de metadata de dormir (fix/bed): la posicion de cama v113 llega como
  * 3 x putVarInt ZIGZAG (Nukkit-MOT Binary.writeMetadata, Binary.java:243-248;
  * VarInt.writeVarInt zigzag, VarInt.java:174-176), NO como (varint x, byte y, varint z).
+ * DATA_PLAYER_FLAG_SLEEP = 1 => BIT 1 (pf=2), NO bit 0 (Nukkit-Retro EntityHuman.java:23-24,
+ * Nukkit-MOT EntityHuman.java:28, MySoft Entity.php:160, Multiversion-014 Entity.php:52-53:
+ * setDataFlag hace flags ^= 1 << id => pf=2 al dormir).
+ *
+ * Nukkit-MOT difunde DELTAS de metadata al dormir (Entity.setDataProperty, Entity.java:3509-3523):
+ * al tocar la cama llegan DOS paquetes: solo key 28 (cama) y luego solo key 26 (pf=2 bit sleep).
  * Cubre:
- * - 0.15.x (80-84): al dormir, la cama no debe duplicarse en Y ni desincronizar el dump.
- * - 0.14.x (41-70): terceros dormidos byte-exactos; despertar sintetiza (0,0,0) sin perder
- *   los defaults obligatorios de Nukkit-Retro (writeLegacyMetadata, Binary.java:136-171);
- *   los dumps de mobs NUNCA reciben la key 17.
+ * - Dormir (delta solo key 26, pf=2): 0.14 NO debe sintetizar cama (0,0,0) junto al bit de
+ *   dormir (bug de fix/bed: crash 0.14 al tocar la cama y terceros dormidos en (0,0,0)).
+ * - Despertar (delta solo key 26, pf=0): se sintetiza key 17 = (0,0,0) para 0.14 Y 0.15
+ *   (Nukkit-Retro stopSleep Player.java:1117-1118 + writeLegacyMetadata Binary.java:136-171
+ *   compartido por 0.14/0.15; MySoft Player.php:1586 + NetworkBinaryStream.php:949-955).
+ * - 0.15.x (80-84): la cama no debe duplicarse en Y ni desincronizar el dump.
+ * - 0.14.x (41-70): terceros dormidos byte-exactos; los dumps de mobs NUNCA reciben la key 17.
  */
 class SleepMetadataOutboundTest {
 
     private static final int[] P014 = {41, 45, 46, 60, 70};
+    private static final int[] P015 = {81, 82, 84};
 
     private static byte[] buildV113SleepSetEntityData(long eid, boolean sleeping, boolean withBedPos) {
         // SetEntityDataPacket v113 real: pid 0x27 + UVarInt(eid) (putEntityUniqueId ->
@@ -39,7 +49,7 @@ class SleepMetadataOutboundTest {
         }
         w.writeUnsignedVarInt(26);  // DATA_PLAYER_FLAGS (EntityHuman.java:31)
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
-        w.writeByte(sleeping ? 1 : 0);
+        w.writeByte(sleeping ? 2 : 0); // BIT 1 = DATA_PLAYER_FLAG_SLEEP => pf=2 (EntityHuman.java:28)
         if (withBedPos) {
             w.writeUnsignedVarInt(28);  // DATA_PLAYER_BED_POSITION (Entity.java:121)
             w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
@@ -50,6 +60,32 @@ class SleepMetadataOutboundTest {
             w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
             w.writeVarLong(-1L);
         }
+        return w.toByteArray();
+    }
+
+    /** Delta #2 real de Nukkit-MOT al dormir: SOLO key 26 con el bit sleep (pf=2). */
+    private static byte[] buildV113SleepFlagDelta(long eid) {
+        LegacyStream w = LegacyStream.writer(16);
+        w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+        w.writeUnsignedVarInt((int) eid);
+        w.writeUnsignedVarInt(1);  // delta: solo la key cambiada (Entity.java:3515-3523)
+        w.writeUnsignedVarInt(26);
+        w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
+        w.writeByte(2);            // bit 1 = SLEEP => pf=2
+        return w.toByteArray();
+    }
+
+    /** Delta #1 real de Nukkit-MOT al tocar la cama: SOLO key 28 (posicion de cama). */
+    private static byte[] buildV113BedPosDelta(long eid) {
+        LegacyStream w = LegacyStream.writer(24);
+        w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+        w.writeUnsignedVarInt((int) eid);
+        w.writeUnsignedVarInt(1);
+        w.writeUnsignedVarInt(28);
+        w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
+        w.writeVarInt(320);
+        w.writeVarInt(68);
+        w.writeVarInt(-140);
         return w.toByteArray();
     }
 
@@ -68,7 +104,7 @@ class SleepMetadataOutboundTest {
         v113.putUnsignedVarInt(3);
         v113.putUnsignedVarInt(26);   // DATA_PLAYER_FLAGS
         v113.putUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
-        v113.putByte((byte) 1);       // DATA_PLAYER_FLAG_SLEEP (bit 1)
+        v113.putByte((byte) 2);       // BIT 1 = DATA_PLAYER_FLAG_SLEEP (EntityHuman.java:28)
         v113.putUnsignedVarInt(28);   // DATA_PLAYER_BED_POSITION
         v113.putUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
         v113.putVarInt(320);          // x
@@ -85,7 +121,7 @@ class SleepMetadataOutboundTest {
             assertEquals(0x22, r.readByte());    // SET_ENTITY_DATA_PACKET 0.15.x
             assertEquals(7L, r.readLongBE());
             assertEquals(0x10, r.readByte());    // (BYTE << 5) | 16
-            assertEquals(1, r.readByte());      // bit 1 = SLEEP
+            assertEquals(2, r.readByte());      // bit 1 = SLEEP (pf=2)
             assertEquals(0xD1, r.readByte());    // (POS << 5) | 17
             assertEquals(320, r.readIntLE());    // x intacto
             assertEquals(68, r.readIntLE());     // y SIN duplicar (no 136)
@@ -94,6 +130,94 @@ class SleepMetadataOutboundTest {
             assertEquals(-1L, r.readLongLE());
             assertEquals(0x7F, r.readByte());     // terminador
             assertEquals(0, r.remaining());      // ni bytes de mas ni de menos
+        }
+    }
+
+    @Test
+    void sleepStartDeltaMustNotSynthesizeZeroBedFor014Or015() {
+        // REGRESION DEL CRASH 0.14 (fix/bed): al tocar la cama, Nukkit-MOT difunde la key 26
+        // sola (delta) con pf=2 (bit 1 = sleep). El bit mal leido (pf & 1 en vez de pf & 2)
+        // hacia sleepFlagActive=false AL DORMIR y sintetizaba key 17 = (0,0,0) junto al bit
+        // de dormir: el cliente 0.14 metia al jugador (propio y de terceros) en una cama en
+        // (0,0,0) => crash al tocar la cama y "posicion de dormir de otros jugadores" mal.
+        // Ningun protocolo pre90 debe recibir cama (0,0,0) cuando el bit de dormir esta ACTIVO.
+        for (int proto : P014) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    buildV113SleepFlagDelta(7L), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0xAD, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0x10, r.readByte());   // (BYTE << 5) | 16 player flags
+            assertEquals(0x02, r.readByte());  // bit 1 = SLEEP activo
+            assertEquals(0x21, r.readByte());   // default air=300
+            assertEquals(300, r.readSignedShortLE());
+            assertEquals(0x82, r.readByte());   // default nametag=""
+            assertEquals(0, r.readShortLE());
+            assertEquals(0xF7, r.readByte());   // leadHolder=-1
+            assertEquals(-1L, r.readLongLE());
+            assertEquals(0x18, r.readByte());   // lead=0
+            assertEquals(0x00, r.readByte());
+            assertEquals(0x7F, r.readByte());   // terminador: SIN cama (0,0,0) sintetizada
+            assertEquals(0, r.remaining());
+        }
+        for (int proto : P015) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    buildV113SleepFlagDelta(7L), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0x22, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0x10, r.readByte());   // player flags
+            assertEquals(0x02, r.readByte());  // bit 1 = SLEEP
+            assertEquals(0x7F, r.readByte());   // terminador inmediato: nada mas
+            assertEquals(0, r.remaining());
+        }
+    }
+
+    @Test
+    void bedPosDeltaTranslatesRealBedFor014And015() {
+        // Delta #1 al tocar la cama: solo key 28. 0.14 recibe la cama REAL + defaults,
+        // 0.15 solo la cama real. Ninguno recibe (0,0,0).
+        for (int proto : P014) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    buildV113BedPosDelta(7L), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0xAD, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0xD1, r.readByte());   // cama real
+            assertEquals(320, r.readIntLE());
+            assertEquals(68, r.readIntLE());
+            assertEquals(-140, r.readIntLE());
+            assertEquals(0x21, r.readByte());   // default air
+            assertEquals(300, r.readSignedShortLE());
+            assertEquals(0x82, r.readByte());   // default nametag
+            assertEquals(0, r.readShortLE());
+            assertEquals(0xF7, r.readByte());
+            assertEquals(-1L, r.readLongLE());
+            assertEquals(0x18, r.readByte());
+            assertEquals(0x00, r.readByte());
+            assertEquals(0x7F, r.readByte());
+            assertEquals(0, r.remaining());
+        }
+        for (int proto : P015) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    buildV113BedPosDelta(7L), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0x22, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0xD1, r.readByte());
+            assertEquals(320, r.readIntLE());
+            assertEquals(68, r.readIntLE());
+            assertEquals(-140, r.readIntLE());
+            assertEquals(0x7F, r.readByte());
+            assertEquals(0, r.remaining());
         }
     }
 
@@ -121,7 +245,7 @@ class SleepMetadataOutboundTest {
             assertEquals(0x0F, r.readByte());   // NO_AI derivado
             assertEquals(0x00, r.readByte());
             assertEquals(0x10, r.readByte());   // (BYTE << 5) | 16 player flags
-            assertEquals(0x01, r.readByte());   // bit 1 = SLEEP
+            assertEquals(0x02, r.readByte());   // bit 1 = SLEEP (pf=2)
             assertEquals(0xD1, r.readByte());   // (POS << 5) | 17 cama
             assertEquals(320, r.readIntLE());
             assertEquals(68, r.readIntLE());    // y SIN duplicar
@@ -169,6 +293,31 @@ class SleepMetadataOutboundTest {
             assertEquals(-1L, r.readLongLE());
             assertEquals(0x18, r.readByte());   // lead=0
             assertEquals(0x00, r.readByte());
+            assertEquals(0x7F, r.readByte());
+            assertEquals(0, r.remaining());
+        }
+    }
+
+    @Test
+    void test015WakeUpDeltaClearsBedPositionToo() {
+        // Nukkit-Retro usa writeLegacyMetadata para TODOS los protocolos < 0.16 (0.14 y 0.15,
+        // Binary.java:80-83) y su stopSleep envia key 17 = (0,0,0) tambien a 0.15; MySoft
+        // igual (setBlockPos null -> (0,0,0) en pre90, NetworkBinaryStream.php:949-955).
+        // El delta de despertar de 0.15 debe llevar la limpieza de la cama.
+        for (int proto : P015) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
+                    buildV113SleepSetEntityData(7L, false, false), target, true, null, null);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket());
+            assertEquals(0x22, r.readByte());
+            assertEquals(7L, r.readLongBE());
+            assertEquals(0x10, r.readByte());   // player flags
+            assertEquals(0x00, r.readByte());   // bit sleep LIMPIO
+            assertEquals(0xD1, r.readByte());   // cama sintetizada (0,0,0)
+            assertEquals(0, r.readIntLE());
+            assertEquals(0, r.readIntLE());
+            assertEquals(0, r.readIntLE());
             assertEquals(0x7F, r.readByte());
             assertEquals(0, r.remaining());
         }
