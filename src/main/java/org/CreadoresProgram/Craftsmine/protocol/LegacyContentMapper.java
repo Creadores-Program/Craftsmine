@@ -755,11 +755,10 @@ public final class LegacyContentMapper {
         boolean replaced = spawnInfo != null && spawnInfo.isReplaced();
         int mappedType = spawnInfo != null ? spawnInfo.mappedType() : -1;
         // 0.14.x (41-70): Nukkit-Retro Binary.writeLegacyMetadata (Binary.java:147-181) SIEMPRE escribe
-        // los keys 0,1,2,3,4,15,23,24 (air=300, nametag="", leadHolder=-1, lead=0) y SOLO admite esos
+        // los keys 0,1,2,3,4,15,23,24 (air, nametag ACTUAL, leadHolder, lead) y SOLO admite esos
         // keys (mas los opcionales 7,8,16,17); keys 14/18/19/20/21 son de 0.15.x y se omiten.
         boolean pre80 = dst.isBefore80();
         boolean wroteAir = false;
-        boolean wroteNametag = false;
         boolean wroteBedPos = false;
         boolean sleepFlagActive = false;
         boolean wroteSleepFlag = false;
@@ -819,7 +818,6 @@ public final class LegacyContentMapper {
                 }
                 case 4 -> { // DATA_NAMETAG (v113 key 4 string -> 0.15 key 2 string)
                     String tag = readMetaAsString(in, type);
-                    wroteNametag = true;
                     out.writeByte((DATA_TYPE_STRING << 5) | 2);
                     writeLegacyMetaString(out, tag);
                 }
@@ -903,19 +901,25 @@ public final class LegacyContentMapper {
             }
         }
         if (pre80) {
-            // Defaults exactos de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:136-171):
-            // en CADA dump (completo o delta) se escriben air=300 (LShort) y nametag="" (LShort+bytes)
-            // si no vinieron, y leadHolder=-1 (LLong) y lead=leashed (byte) SIEMPRE. No gatear por
-            // count: Nukkit-Retro envia deltas (Entity.java:1894-1899) pero su writeLegacyMetadata
-            // rellena las keys obligatorias tambien en deltas (suprimirlas desincroniza el estado
-            // del cliente 0.14.x).
+            // Defaults de 0.14.x (Nukkit-Retro Binary.writeLegacyMetadata, Binary.java:136-171):
+            // en CADA dump se escribe air=300 (LShort) si no vino, y leadHolder=-1 (LLong) y
+            // lead=leashed (byte) SIEMPRE.
+            //
+            // NUNCA sintetizar nametag="" (key 2) cuando el dump no trae la key 4. Los dumps
+            // completos de Nukkit-MOT SIEMPRE incluyen DATA_NAMETAG (Entity.java:480-487,
+            // .putString(DATA_NAMETAG, "")), de modo que este default solo se disparaba en los
+            // DELTAS de setDataProperty (Nukkit-MOT Entity.java:3506-3524 manda SOLO la key
+            // cambiada: efectos -> keys 8/9 solas, Entity.java:1202-1213; dormir -> key 26).
+            // Un servidor 0.14 real escribe en cada dump el nametag ACTUAL de la entidad leido
+            // de su mapa (Nukkit-Retro Binary.java:143, getStringMetadata(map, DATA_NAMETAG, "")),
+            // nunca lo vacia en un delta; el proxy no conoce ese valor en el delta y escribir ""
+            // BORRA el nametag ya renderizado del cliente 0.14.x (bug: al actualizar metadata
+            // y/o efectos desaparecen los nametags). Referencia de proxy para 0.14.x con el
+            // mismo caso de uso: Multiversion-014 (VeoZax) p70 Binary.php:55-64, writeMetadata
+            // escribe SOLO las keys presentes en el dump, sin defaults inyectados.
             if (!wroteAir) {
                 out.writeByte((DATA_TYPE_SHORT << 5) | 1);
                 out.writeShortLE(300);
-            }
-            if (!wroteNametag) {
-                out.writeByte((DATA_TYPE_STRING << 5) | 2);
-                writeLegacyMetaString(out, "");
             }
             // Al despertar, Nukkit-MOT elimina DATA_PLAYER_BED_POSITION (Player.java:2241) y solo
             // envia el delta de DATA_PLAYER_FLAGS sin el bit sleep, mientras Nukkit-Retro envia
