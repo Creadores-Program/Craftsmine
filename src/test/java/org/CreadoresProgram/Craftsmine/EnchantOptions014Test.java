@@ -6,14 +6,17 @@ import org.CreadoresProgram.Craftsmine.protocol.LegacyStream;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Mesa de encantamientos 0.14.x (41-70): el nucleo v113 publica las opciones solo via
+ * Mesa de encantamientos 0.14.x-0.15.x (41-84): el nucleo v113 publica las opciones solo via
  * PlayerEnchantOptionsPacket, que viaja con id 0x6a (paquete ausente del pool 113,
- * Nukkit-MOT DataPacket.java:58-68). El cliente 0.14.x exige recibirlas como una entrada
- * ENTRY_ENCHANT_LIST=4 del CraftingDataPacket de era (Nukkit-Retro EnchantInventory.java:178
- * sendEnchantmentList; PocketMine old-src CraftingDataPacket.php:111-126).
+ * Nukkit-MOT DataPacket.java:58-68). Los clientes de era (misma UI 0.14-0.15) exigen recibirlas
+ * como una entrada ENTRY_ENCHANT_LIST=4 del CraftingDataPacket de era (Nukkit-Retro
+ * EnchantInventory.java:178 sendEnchantmentList; Multiversion-014 legacy/p84
+ * CraftingDataPacket.php:44 y :93-106; PocketMine old-src CraftingDataPacket.php:111-126).
  */
 class EnchantOptions014Test {
 
@@ -97,12 +100,70 @@ class EnchantOptions014Test {
     }
 
     @Test
+    void translatesEnchantOptionsTo015CraftingDataEnchantList() {
+        // 0.15.x (80-84): misma UI de era que 0.14, misma entrada ENTRY_ENCHANT_LIST=4 con el
+        // mismo sobre intBE (Multiversion-014 legacy/p84/CraftingDataPacket.php:93-106 y :125-142,
+        // byte-identico a p70); solo cambia el id de paquete: CRAFTING_DATA_PACKET=0x2f en la
+        // familia V0_15 (legacy/p84/Info.php:84) resuelto por PacketIdMapper.
+        byte[] v113 = buildV113EnchantOptionsPacket().toByteArray();
+        byte[] p70 = LegacyContentMapper.translateEnchantOptionsOutbound(v113, LegacyProtocol.PROTOCOL_70).legacyPacket();
+        assertNotNull(p70);
+
+        PacketTranslator.OutboundResult res84 = LegacyContentMapper.translateEnchantOptionsOutbound(v113, LegacyProtocol.PROTOCOL_84);
+        assertFalse(res84.suppress());
+        byte[] p84 = res84.legacyPacket();
+        assertNotNull(p84);
+        assertEquals(0x2F, p84[0] & 0xFF);
+        assertEquals(p70.length, p84.length);
+        // El payload tras el id de paquete es byte-identico al de 0.14 (sobre y entrada de era)
+        assertArrayEquals(Arrays.copyOfRange(p70, 1, p70.length), Arrays.copyOfRange(p84, 1, p84.length));
+
+        // Camino completo 0.15.10 (84): sobre intBE + entrada tipo 4 + cleanRecipes=false
+        LegacyStream r = LegacyStream.reader(p84);
+        assertEquals(0x2F, r.readByte());
+        assertEquals(1, r.readIntBE());
+        assertEquals(4, r.readIntBE());
+        int entryLen = r.readIntBE();
+        byte[] entry = r.readBytes(entryLen);
+        assertFalse(r.readBoolean());
+        LegacyStream e = LegacyStream.reader(entry);
+        assertEquals(3, e.readByte());
+        // Opciones ordenadas por primarySlot (0,1,2), strings shortBE como en 0.14
+        assertEquals(5, e.readIntBE());
+        assertEquals(1, e.readByte());
+        assertEquals(15, e.readIntBE());
+        assertEquals(4, e.readIntBE());
+        assertEquals("elder", e.readString(LegacyProtocol.PROTOCOL_84));
+        assertEquals(12, e.readIntBE());
+        assertEquals(2, e.readByte());
+        assertEquals(0, e.readIntBE());
+        assertEquals(2, e.readIntBE());
+        assertEquals(9, e.readIntBE());
+        assertEquals(3, e.readIntBE());
+        assertEquals("arcane", e.readString(LegacyProtocol.PROTOCOL_84));
+        assertEquals(7, e.readIntBE());
+        assertEquals(0, e.readByte());
+        assertEquals("mystery", e.readString(LegacyProtocol.PROTOCOL_84));
+
+        // Toda la familia V0_15 (80, 81) usa el mismo id 0x2f y el mismo payload de era
+        for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_80, LegacyProtocol.PROTOCOL_81}) {
+            PacketTranslator.OutboundResult res = LegacyContentMapper.translateEnchantOptionsOutbound(v113, dst);
+            assertFalse(res.suppress());
+            byte[] out = res.legacyPacket();
+            assertNotNull(out);
+            assertEquals(0x2F, out[0] & 0xFF);
+            assertArrayEquals(p84, out);
+        }
+    }
+
+    @Test
     void dropsEnchantOptionsForClientsThatComputeThemLocally() {
-        // 80-112 (0.15-1.1): los clientes calculan las opciones localmente y aplican el
-        // encantamiento en el cliente -> el metodo las suprime igual que el traductor general
-        // hacia antes del fix (id 0x6a no mapeado)
+        // 90-112 (0.16-1.1): los clientes calculan las opciones localmente y aplican el
+        // encantamiento en el cliente (el CraftingDataPacket de esa era ya no define
+        // ENTRY_ENCHANT_LIST, Multiversion-014 src/.../CraftingDataPacket.php) -> el metodo
+        // las suprime igual que el traductor general hacia antes del fix (id 0x6a no mapeado)
         byte[] pk = buildV113EnchantOptionsPacket().toByteArray();
-        assertTrue(LegacyContentMapper.translateEnchantOptionsOutbound(pk, LegacyProtocol.PROTOCOL_84).suppress());
+        assertTrue(LegacyContentMapper.translateEnchantOptionsOutbound(pk, LegacyProtocol.PROTOCOL_90).suppress());
         assertTrue(LegacyContentMapper.translateEnchantOptionsOutbound(pk, LegacyProtocol.PROTOCOL_91).suppress());
         assertTrue(LegacyContentMapper.translateEnchantOptionsOutbound(pk, LegacyProtocol.PROTOCOL_105).suppress());
         assertTrue(LegacyContentMapper.translateEnchantOptionsOutbound(pk, LegacyProtocol.PROTOCOL_112).suppress());
