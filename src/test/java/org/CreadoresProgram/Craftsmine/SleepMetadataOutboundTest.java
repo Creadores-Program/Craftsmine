@@ -1,3 +1,4 @@
+package org.CreadoresProgram.Craftsmine;
 import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyContentMapper;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
