@@ -513,7 +513,18 @@ public final class LegacyStream {
         if (protocol.isBefore90()) {
             writeShortBE(slot.id());
             writeByte(slot.count());
-            writeShortBE(slot.meta() < 0 ? 0 : slot.meta());
+            // 0.14.x (<80): la era escribe el meta wildcard como BE short -1 (0xFFFF), no como 0.
+            // Nukkit-Retro DataPacket#putSlot (isBefore0160): putShort(item.hasMeta() ? item.getDamage() : -1);
+            // Multiversion-014 LegacyBinaryStream#putSlot: putShort($item->getDamage() === null ? -1 : $item->getDamage()).
+            // v113 codifica estos slots con aux 0x7FFF (BinaryStream#putSlotV113) y el nucleo los resuelve como
+            // "cualquier variante" (Item con meta null -> equals con checkDamage=false). Escribir 0 colapsaria los
+            // ingredientes wildcard (1015 slots en la lista real) a la variante meta 0, y el cliente 0.14 real solo
+            // ofreceria esas recetas con esa variante concreta.
+            if (protocol.isBefore80()) {
+                writeShortBE(slot.meta()); // -1 (wildcard) -> 0xFFFF, fiel al formato era
+            } else {
+                writeShortBE(slot.meta() < 0 ? 0 : slot.meta());
+            }
         } else {
             writeVarInt(slot.id());
             // Nukkit-MOT v113 envia meta 0x7FFF como wildcard "sin meta" (BinaryStream#putSlotV113,
