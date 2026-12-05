@@ -562,6 +562,85 @@ public final class LegacyStream {
         }
     }
 
+    /**
+     * Reordena las entradas de un CraftingDataPacket 0.14 ya traducido (pid 0xBA) poniendo las de
+     * horno (tipo 2/3) AL FINAL, fiel al cable era:
+     * - Multiversion-014 CraftingDataBuildTask#onRun: shapeless -> shaped -> furnace;
+     * - Nukkit-Retro CraftingManager#rebuildPacket: recetas -> furnace.
+     * El nucleo v113 antepone las entradas de horno (Nukkit-MOT CraftingManager#packetFor: el cliente
+     * 1.1 exige horno primero) y ese orden no debe llegar intacto a un cliente 0.14. Se conserva el
+     * orden relativo dentro de cada grupo y el tamano total del paquete.
+     *
+     * Defensivo: ante cualquier estructura inesperada devuelve el paquete sin cambios.
+     */
+    public static byte[] reorderCraftingDataFurnaceLast014(byte[] packet) {
+        if (packet == null || packet.length < 6 || (packet[0] & 0xFF) != 0xBA) {
+            return packet;
+        }
+        int count = readIntBEAt(packet, 1);
+        if (count <= 0 || count > 100000) {
+            return packet;
+        }
+        int[] types = new int[count];
+        int[] headerOffsets = new int[count];
+        int[] lengths = new int[count];
+        int pos = 5;
+        for (int i = 0; i < count; i++) {
+            if (pos + 8 > packet.length) {
+                return packet;
+            }
+            types[i] = readIntBEAt(packet, pos);
+            lengths[i] = readIntBEAt(packet, pos + 4);
+            headerOffsets[i] = pos;
+            if (lengths[i] < 0 || pos + 8 + lengths[i] > packet.length) {
+                return packet;
+            }
+            pos += 8 + lengths[i];
+        }
+        boolean needsReorder = false;
+        boolean furnaceSeen = false;
+        for (int i = 0; i < count && !needsReorder; i++) {
+            if (types[i] == 2 || types[i] == 3) {
+                furnaceSeen = true;
+            } else if (furnaceSeen) {
+                needsReorder = true;
+            }
+        }
+        if (!needsReorder) {
+            return packet;
+        }
+        byte[] out = new byte[packet.length];
+        out[0] = packet[0];
+        writeIntBEAt(out, 1, count);
+        int w = 5;
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = 0; i < count; i++) {
+                boolean furnace = types[i] == 2 || types[i] == 3;
+                if (furnace != (pass == 1)) {
+                    continue;
+                }
+                writeIntBEAt(out, w, types[i]);
+                writeIntBEAt(out, w + 4, lengths[i]);
+                System.arraycopy(packet, headerOffsets[i] + 8, out, w + 8, lengths[i]);
+                w += 8 + lengths[i];
+            }
+        }
+        // cola: byte cleanRecipes (y cualquier byte extra) sin cambios
+        System.arraycopy(packet, pos, out, w, packet.length - pos);
+        return out;
+    }
+
+    private static int readIntBEAt(byte[] b, int off) {
+        return (b[off] << 24) | ((b[off + 1] & 0xFF) << 16) | ((b[off + 2] & 0xFF) << 8) | (b[off + 3] & 0xFF);
+    }
+
+    private static void writeIntBEAt(byte[] b, int off, int v) {
+        b[off] = (byte) (v >>> 24);
+        b[off + 1] = (byte) (v >>> 16);
+        b[off + 2] = (byte) (v >>> 8);
+        b[off + 3] = (byte) v;
+    }
+
     public record LegacySlot(int id, int meta, int count, byte[] nbt, String[] canPlaceOn, String[] canDestroy) {
         public static final LegacySlot AIR = new LegacySlot(0, 0, 0, new byte[0], new String[0], new String[0]);
     }

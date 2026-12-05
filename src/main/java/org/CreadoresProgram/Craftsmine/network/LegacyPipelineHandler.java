@@ -14,6 +14,7 @@ import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
+import org.CreadoresProgram.Craftsmine.protocol.LegacyStream;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator.InboundResult;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator.LoginSniffResult;
@@ -354,7 +355,15 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                                             translated.legacyPacket().length)
                             );
                         }
-                        legacySubs.add(translated.legacyPacket());
+                        byte[] legacyPacketBytes = translated.legacyPacket();
+                        // 0.14.x (<80): la era envia las entradas de horno del CraftingDataPacket (0xBA)
+                        // AL FINAL (Multiversion-014 CraftingDataBuildTask#onRun, Nukkit-Retro
+                        // CraftingManager#rebuildPacket); el nucleo v113 las antepone y ese orden no debe
+                        // llegar intacto a un cliente 0.14. El reorden conserva el tamano del paquete.
+                        if (targetProto.isBefore80() && (legacyPacketBytes[0] & 0xFF) == 0xBA) {
+                            legacyPacketBytes = LegacyStream.reorderCraftingDataFurnaceLast014(legacyPacketBytes);
+                        }
+                        legacySubs.add(legacyPacketBytes);
                     }
                 } catch (RuntimeException subEx) {
                     metrics.recordDroppedPacket();
@@ -552,7 +561,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             sb.append(String.format("%02x", data[i] & 0xFF));
         }
         if (data.length > n) {
-            sb.append("...(").append(data.length).append("B)");
+            sb.append("...").append(data.length).append("B)");
         }
         return sb.toString();
     }
