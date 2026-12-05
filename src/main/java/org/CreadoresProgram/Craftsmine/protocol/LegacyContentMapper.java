@@ -1527,28 +1527,41 @@ public final class LegacyContentMapper {
 
     /**
      * Traduce el PlayerEnchantOptionsPacket v113 hacia la lista de encantamientos de era que
-     * exige el cliente 0.14.x (protocolos 41-70): CraftingDataPacket con una entrada
-     * ENTRY_ENCHANT_LIST=4 y el sobre intBE (conteo, tipo, longitud) usado por el traductor de
-     * CraftingDataPacket para <90 y por LegacyStream.reorderCraftingDataFurnaceLast014
+     * exigen los clientes 0.14.x-0.15.x (protocolos 41-84, misma UI de era): CraftingDataPacket
+     * con una entrada ENTRY_ENCHANT_LIST=4 y el sobre intBE (conteo, tipo, longitud) usado por el
+     * traductor de CraftingDataPacket para <90 y por LegacyStream.reorderCraftingDataFurnaceLast014
      * (el reorden del pipeline solo mueve entradas de horno; aqui hay una sola entrada tipo 4
      * y el paquete pasa intacto).
      *
-     * Por que solo <80: el cliente 0.14.x no calcula opciones localmente; Nukkit-Retro las
-     * genera y envia al colocar el item (EnchantInventory.onSlotChange -> sendEnchantmentList,
-     * EnchantInventory.java:72-181 y 253-264) y valida contra ellas en onEnchant
-     * (EnchantInventory.java:199-220). El nucleo v113 en cambio las publica solo via
+     * Por que <90: los clientes de era 0.14.x-0.15.x no calculan opciones localmente. Un servidor
+     * real de la era las genera y envia al colocar el item sin condicion de protocolo (Nukkit-Retro
+     * EnchantInventory.onSlotChange -> sendEnchantmentList, EnchantInventory.java:72-181 y 253-264,
+     * rango soportado 0.12-1.1.3) y valida contra ellas en onEnchant (EnchantInventory.java:199-220).
+     * El codec exacto 0.15.10 confirma la misma entrada con el mismo sobre byte a byte:
+     * Multiversion-014 legacy/p84/CraftingDataPacket.php:44 (ENTRY_ENCHANT_LIST=4), :93-106
+     * (writeEnchantList: putByte(tamano); por opcion putInt coste, putByte cantidad,
+     * [putInt id, putInt nivel]*, putString nombre) y :125-142 (encode: intBE conteo, por entrada
+     * intBE tipo + intBE longitud + payload, byte final cleanRecipes), identico a p70 salvo el
+     * id de paquete CRAFTING_DATA_PACKET=0x2f (legacy/p84/Info.php:84; 0.14 = 0xBA) que resuelve
+     * PacketIdMapper para la familia V0_15. Reproduccion en vivo confirmada por el usuario en
+     * 80-84 (la mesa abre pero jamas muestra opciones; la suposicion anterior de flujo
+     * cliente-autoritario en 0.15 era incorrecta). El nucleo v113 publica las opciones solo via
      * PlayerEnchantOptionsPacket, que sale al alambre con id 0x6a (paquete desconocido en el
-     * pool 113, Nukkit-MOT DataPacket.java:58-68) y sin esta traduccion el 0.14 nunca ve opciones.
+     * pool 113, Nukkit-MOT DataPacket.java:58-68) y sin esta traduccion el cliente de era nunca
+     * ve opciones.
      *
-     * Los clientes 0.15-1.1 (80-112) calculan las opciones en el cliente y devuelven el item
-     * encantado via ContainerSetSlot (Multiversion-014/MySoft: ninguna opcion enviada al cliente
-     * para 0.15-1.1; el costo llega via ActorEvent 34): el paquete se suprime para no alterar un
-     * flujo ya funcional.
+     * Los clientes 0.16-1.1 (90-112) calculan las opciones en el cliente y devuelven el item
+     * encantado via transaccion de inventario (el CraftingDataPacket de esa era ya no define la
+     * entrada ENTRY_ENCHANT_LIST: Multiversion-014 src/pocketmine/network/mcpe/protocol/
+     * CraftingDataPacket.php no registra constantes de encantamiento; Nukkit-MOT serializa
+     * PlayerEnchantOptionsPacket como comodin 0x6a para todo protocolo <= 274 y su flujo nativo
+     * es cliente-autoritario): el paquete se suprime para no alterar un flujo ya funcional.
      *
-     * Formato de la entrada de era (identico en las tres fuentes): PocketMine old-src
-     * CraftingDataPacket.php:111-126, PocketMinePlusPlus-Legacy CraftingDataPacket.php:106-122
-     * y Nukkit-Retro CraftingDataPacket.java:93-106 (este ultimo con la misma estructura interna
-     * aunque serializada sobre un sobre uvarint que el cliente 0.14 real no usa):
+     * Formato de la entrada de era 0.14.x-0.15.x (identico en las fuentes): PocketMine old-src
+     * CraftingDataPacket.php:111-126, PocketMinePlusPlus-Legacy CraftingDataPacket.php:106-122,
+     * Multiversion-014 legacy/p70 y legacy/p84 CraftingDataPacket.php (referencia exacta del
+     * alambre de era) y Nukkit-Retro CraftingDataPacket.java:93-106 (misma estructura interna
+     * aunque serializada sobre un sobre uvarint que los clientes de era reales no usan):
      * putByte(tamanoLista); por opcion: putInt(coste), putByte(cantEncantamientos),
      * [putInt(id), putInt(nivel)]*, putString(nombre con longitud shortBE <90).
      */
@@ -1556,10 +1569,12 @@ public final class LegacyContentMapper {
         if (v113Packet == null || v113Packet.length == 0) {
             return PacketTranslator.OutboundResult.drop(false);
         }
-        if (!dst.isBefore80()) {
-            // Los clientes 0.15-1.1 calculan las opciones localmente y aplican el encantamiento en el
-            // cliente (Multiversion-014/MySoft no envian opciones para 0.15-1.1): se suprime el paquete
-            // igual que hacia PacketTranslator al no mapear el id comodin 0x6a.
+        if (!dst.isBefore90()) {
+            // Los clientes 0.16-1.1 (90-112) calculan las opciones localmente y aplican el encantamiento
+            // en el cliente (el CraftingDataPacket de esa era ya no define ENTRY_ENCHANT_LIST,
+            // Multiversion-014 src/.../CraftingDataPacket.php): se suprime el paquete igual que hacia
+            // PacketTranslator al no mapear el id comodin 0x6a. Los clientes 0.14.x-0.15.x (41-84,
+            // misma UI de era) SI exigen la lista del servidor (legacy/p84/CraftingDataPacket.php:93-106).
             return PacketTranslator.OutboundResult.drop(false);
         }
         int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CRAFTING_DATA_PACKET & 0xFF);
