@@ -13,6 +13,7 @@ import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
+import org.CreadoresProgram.Craftsmine.protocol.LegacyContentMapper;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyStream;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
@@ -317,9 +318,17 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int v113Pid = v113Sub[0] & 0xFF;
                 try {
-                    OutboundResult translated = PacketTranslator.translateOutbound(
-                            v113Sub, targetProto, config.isAutoBypassResourcePacks015(), registry, state
-                    );
+                    // 0x6a es el comodin del pool 113 (Nukkit-MOT DataPacket.java:58-68): en la mesa de
+                    // encantamientos lleva el PlayerEnchantOptionsPacket con las opciones que el cliente
+                    // 0.14.x-0.15.x (41-84, misma UI de era) debe recibir como entrada ENTRY_ENCHANT_LIST=4
+                    // del CraftingDataPacket (Nukkit-Retro EnchantInventory.java:178 sendEnchantmentList sin
+                    // condicion de protocolo para su rango 0.12-1.1.7). En 90-112 el cliente calcula las
+                    // opciones localmente (UI moderna) y el metodo las suprime como antes (id no mapeado).
+                    OutboundResult translated = v113Pid == 0x6a
+                            ? LegacyContentMapper.translateEnchantOptionsOutbound(v113Sub, targetProto)
+                            : PacketTranslator.translateOutbound(
+                                    v113Sub, targetProto, config.isAutoBypassResourcePacks015(), registry, state
+                            );
 
                     if (translated.synthesizeResourceComplete() && !state.isBypassedResourcePacks()) {
                         state.setBypassedResourcePacks(true);

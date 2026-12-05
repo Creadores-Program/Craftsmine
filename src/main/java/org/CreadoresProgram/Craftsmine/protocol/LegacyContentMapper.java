@@ -31,6 +31,15 @@ public final class LegacyContentMapper {
 
     private static final int EVENT_ADD_PARTICLE_MASK = 0x4000;
 
+    /**
+     * Entrada de lista de encantamientos del CraftingDataPacket de la era 0.14.x (41-70):
+     * PocketMine old-src CraftingDataPacket.php:44 ENTRY_ENCHANT_LIST = 4 y Nukkit-Retro
+     * CraftingDataPacket.java:27 ENTRY_ENCHANT_LIST = 4. En v113 el tipo 4 es MULTI (otro
+     * formato), por eso esta entrada se sintetiza aparte y no viaja por el traductor de
+     * CraftingDataPacket de PacketTranslator.
+     */
+    private static final int CRAFTING_ENTRY_ENCHANT_LIST_014 = 4;
+
     private LegacyContentMapper() {
     }
 
@@ -1514,5 +1523,169 @@ public final class LegacyContentMapper {
         byte[] blank = new byte[size];
         Arrays.fill(blank, (byte) 0xFF);
         return blank;
+    }
+
+    /**
+     * Traduce el PlayerEnchantOptionsPacket v113 hacia la lista de encantamientos de era que
+     * exigen los clientes 0.14.x-0.15.x (protocolos 41-84, misma UI de era): CraftingDataPacket
+     * con una entrada ENTRY_ENCHANT_LIST=4 y el sobre intBE (conteo, tipo, longitud) usado por el
+     * traductor de CraftingDataPacket para <90 y por LegacyStream.reorderCraftingDataFurnaceLast014
+     * (el reorden del pipeline solo mueve entradas de horno; aqui hay una sola entrada tipo 4
+     * y el paquete pasa intacto).
+     *
+     * Por que <90: los clientes de era 0.14.x-0.15.x no calculan opciones localmente. Un servidor
+     * real de la era las genera y envia al colocar el item sin condicion de protocolo (Nukkit-Retro
+     * EnchantInventory.onSlotChange -> sendEnchantmentList, EnchantInventory.java:72-181 y 253-264,
+     * rango soportado 0.12-1.1.3) y valida contra ellas en onEnchant (EnchantInventory.java:199-220).
+     * El codec exacto 0.15.10 confirma la misma entrada con el mismo sobre byte a byte:
+     * Multiversion-014 legacy/p84/CraftingDataPacket.php:44 (ENTRY_ENCHANT_LIST=4), :93-106
+     * (writeEnchantList: putByte(tamano); por opcion putInt coste, putByte cantidad,
+     * [putInt id, putInt nivel]*, putString nombre) y :125-142 (encode: intBE conteo, por entrada
+     * intBE tipo + intBE longitud + payload, byte final cleanRecipes), identico a p70 salvo el
+     * id de paquete CRAFTING_DATA_PACKET=0x2f (legacy/p84/Info.php:84; 0.14 = 0xBA) que resuelve
+     * PacketIdMapper para la familia V0_15. Reproduccion en vivo confirmada por el usuario en
+     * 80-84 (la mesa abre pero jamas muestra opciones; la suposicion anterior de flujo
+     * cliente-autoritario en 0.15 era incorrecta). El nucleo v113 publica las opciones solo via
+     * PlayerEnchantOptionsPacket, que sale al alambre con id 0x6a (paquete desconocido en el
+     * pool 113, Nukkit-MOT DataPacket.java:58-68) y sin esta traduccion el cliente de era nunca
+     * ve opciones.
+     *
+     * Los clientes 0.16-1.1 (90-112) calculan las opciones en el cliente y devuelven el item
+     * encantado via transaccion de inventario (el CraftingDataPacket de esa era ya no define la
+     * entrada ENTRY_ENCHANT_LIST: Multiversion-014 src/pocketmine/network/mcpe/protocol/
+     * CraftingDataPacket.php no registra constantes de encantamiento; Nukkit-MOT serializa
+     * PlayerEnchantOptionsPacket como comodin 0x6a para todo protocolo <= 274 y su flujo nativo
+     * es cliente-autoritario): el paquete se suprime para no alterar un flujo ya funcional.
+     *
+     * Formato de la entrada de era 0.14.x-0.15.x (identico en las fuentes): PocketMine old-src
+     * CraftingDataPacket.php:111-126, PocketMinePlusPlus-Legacy CraftingDataPacket.php:106-122,
+     * Multiversion-014 legacy/p70 y legacy/p84 CraftingDataPacket.php (referencia exacta del
+     * alambre de era) y Nukkit-Retro CraftingDataPacket.java:93-106 (misma estructura interna
+     * aunque serializada sobre un sobre uvarint que los clientes de era reales no usan):
+     * putByte(tamanoLista); por opcion: putInt(coste), putByte(cantEncantamientos),
+     * [putInt(id), putInt(nivel)]*, putString(nombre con longitud shortBE <90).
+     */
+    public static PacketTranslator.OutboundResult translateEnchantOptionsOutbound(byte[] v113Packet, LegacyProtocol dst) {
+        if (v113Packet == null || v113Packet.length == 0) {
+            return PacketTranslator.OutboundResult.drop(false);
+        }
+        if (!dst.isBefore90()) {
+            // Los clientes 0.16-1.1 (90-112) calculan las opciones localmente y aplican el encantamiento
+            // en el cliente (el CraftingDataPacket de esa era ya no define ENTRY_ENCHANT_LIST,
+            // Multiversion-014 src/.../CraftingDataPacket.php): se suprime el paquete igual que hacia
+            // PacketTranslator al no mapear el id comodin 0x6a. Los clientes 0.14.x-0.15.x (41-84,
+            // misma UI de era) SI exigen la lista del servidor (legacy/p84/CraftingDataPacket.php:93-106).
+            return PacketTranslator.OutboundResult.drop(false);
+        }
+        int legacyId = PacketIdMapper.toLegacy(dst, ProtocolInfo_v113.CRAFTING_DATA_PACKET & 0xFF);
+        if (legacyId == PacketIdMapper.UNMAPPED) {
+            return PacketTranslator.OutboundResult.drop(false);
+        }
+        try {
+            // Cuerpo v113 (PlayerEnchantOptionsPacket.encode para protocolo 113, no NetEase,
+            // PlayerEnchantOptionsPacket.java:78-100): uvarint cantOpciones; por opcion:
+            // uvarint minLevel, LInt primarySlot, 3 listas de encantamientos (uvarint n; n por
+            // [byte id, byte nivel], writeEnchantDataList:123-141), string nombre, uvarint netId.
+            //
+            // IMPORTANTE: 0x6a es el id comodin de TODO paquete moderno ausente del pool 113
+            // (DataPacket.java:58-68), incluidos InventorySlotPacket/InventoryContentPacket que
+            // emite el PlayerUIInventory a las sesiones v113 (PlayerUIInventory.java:60-127). Por
+            // eso el parseo valida forma estricta y consume TODO el payload: cualquier paquete 0x6a
+            // que no encaje se descarta igual que antes de esta traduccion.
+            LegacyStream in = LegacyStream.reader(v113Packet, 1, v113Packet.length - 1);
+            int optionCount = in.readUnsignedVarInt();
+            if (optionCount <= 0) {
+                // EnchantInventory.sendEmptyOptions (item retirado o ya encantado): Nukkit-Retro no
+                // envia lista vacia (entries=null sin sendEnchantmentList).
+                return PacketTranslator.OutboundResult.drop(false);
+            }
+            if (optionCount > 3) {
+                // EnchantmentHelper.generateOptions produce exactamente 3 (EnchantmentHelper.java:66-73);
+                // un "conteo" mayor delata otro paquete 0x6a (p.ej. InventoryContentPacket del UI, 54 slots).
+                return PacketTranslator.OutboundResult.drop(false);
+            }
+            record EnchantOption(int cost, int primarySlot, int[] ids, int[] levels, String name) {
+            }
+            java.util.List<EnchantOption> options = new java.util.ArrayList<>(optionCount);
+            for (int i = 0; i < optionCount && in.remaining() > 0; i++) {
+                int cost = in.readUnsignedVarInt();
+                if (cost < 1 || cost > 64) {
+                    // requiredLevels acotado a 30 en EnchantmentHelper (paridad Bedrock); 64 admite variantes
+                    return PacketTranslator.OutboundResult.drop(false);
+                }
+                int primarySlot = in.readIntLE();
+                if (primarySlot < 0 || primarySlot > 2) {
+                    // createOption(..., slot=i) con i en 0..2 (EnchantmentHelper.java:71-74)
+                    return PacketTranslator.OutboundResult.drop(false);
+                }
+                int[] ids = new int[0];
+                int[] levels = new int[0];
+                // Las 3 listas (enchants0/1/2): EnchantmentHelper.createOption (EnchantmentHelper.java:100-121)
+                // llena solo enchants0 con los encantamientos reales; las otras dos van vacias.
+                for (int list = 0; list < 3; list++) {
+                    int n = in.readUnsignedVarInt();
+                    if (n > 8) {
+                        return PacketTranslator.OutboundResult.drop(false);
+                    }
+                    if (list == 0) {
+                        // 0.14.x solo conoce encantamientos 0-24 (Nukkit-Retro Enchantment.java:32-56);
+                        // misma politica que LegacyNbtConverter (maxEnchantId 24 en < 110).
+                        int[] keptIds = new int[n];
+                        int[] keptLevels = new int[n];
+                        int kept = 0;
+                        for (int j = 0; j < n && in.remaining() >= 2; j++) {
+                            int id = in.readByte();
+                            int level = in.readByte();
+                            if (id >= 0 && id <= 24 && level > 0) {
+                                keptIds[kept] = id;
+                                keptLevels[kept] = level;
+                                kept++;
+                            }
+                        }
+                        ids = Arrays.copyOf(keptIds, kept);
+                        levels = Arrays.copyOf(keptLevels, kept);
+                    } else {
+                        for (int j = 0; j < n && in.remaining() >= 2; j++) {
+                            in.readByte();
+                            in.readByte();
+                        }
+                    }
+                }
+                String name = in.readString(LegacyProtocol.PROTOCOL_113);
+                in.readUnsignedVarInt(); // enchantNetId: no existe en 0.14, se descarta
+                options.add(new EnchantOption(cost, primarySlot, ids, levels, name));
+            }
+            if (options.size() != optionCount || in.remaining() != 0) {
+                // Parseo incompleto o bytes sobrantes: no era un PlayerEnchantOptionsPacket
+                return PacketTranslator.OutboundResult.drop(false);
+            }
+            // Orden de botones 0..2 segun primarySlot (EnchantmentHelper.createOption slot=i)
+            options.sort((a, b) -> Integer.compare(a.primarySlot(), b.primarySlot()));
+
+            LegacyStream entry = LegacyStream.writer(96);
+            entry.writeByte(options.size());
+            for (EnchantOption option : options) {
+                entry.writeIntBE(option.cost());
+                entry.writeByte(option.ids().length);
+                for (int j = 0; j < option.ids().length; j++) {
+                    entry.writeIntBE(option.ids()[j]);
+                    entry.writeIntBE(option.levels()[j]);
+                }
+                entry.writeString(dst, option.name());
+            }
+            byte[] entryData = entry.toByteArray();
+
+            LegacyStream out = LegacyStream.writer(entryData.length + 32);
+            out.writeByte(legacyId & 0xFF);
+            out.writeIntBE(1); // una sola entrada: la lista de encantamientos
+            out.writeIntBE(CRAFTING_ENTRY_ENCHANT_LIST_014);
+            out.writeIntBE(entryData.length);
+            out.writeBytes(entryData);
+            out.writeBoolean(false); // cleanRecipes=false: conservar las recetas ya enviadas
+            return PacketTranslator.OutboundResult.forward(out.toByteArray());
+        } catch (RuntimeException ex) {
+            // Payload truncado o malformado: suprimir sin romper el resto del lote saliente
+            return PacketTranslator.OutboundResult.drop(false);
+        }
     }
 }
