@@ -320,9 +320,10 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 try {
                     // 0x6a es el comodin del pool 113 (Nukkit-MOT DataPacket.java:58-68): en la mesa de
                     // encantamientos lleva el PlayerEnchantOptionsPacket con las opciones que el cliente
-                    // 0.14.x (41-70) debe recibir como entrada ENTRY_ENCHANT_LIST=4 del CraftingDataPacket
-                    // (Nukkit-Retro EnchantInventory.java:178 sendEnchantmentList). En 80-112 el cliente
-                    // calcula las opciones localmente y el metodo las suprime como antes (id no mapeado).
+                    // 0.14.x-0.15.x (41-84, misma UI de era) debe recibir como entrada ENTRY_ENCHANT_LIST=4
+                    // del CraftingDataPacket (Nukkit-Retro EnchantInventory.java:178 sendEnchantmentList sin
+                    // condicion de protocolo para su rango 0.12-1.1.7). En 90-112 el cliente calcula las
+                    // opciones localmente (UI moderna) y el metodo las suprime como antes (id no mapeado).
                     OutboundResult translated = v113Pid == 0x6a
                             ? LegacyContentMapper.translateEnchantOptionsOutbound(v113Sub, targetProto)
                             : PacketTranslator.translateOutbound(
