@@ -899,6 +899,23 @@ public final class PacketTranslator {
         long eid = in.readEntityRuntimeId(src);
         out.writeVarInt(action);
         out.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
+        // 0.15.x (80-84): el cliente incluye "rowingTime" (getLFloat LE) cuando action & 0x80
+        // (ACTION_ROW_RIGHT=128 / ACTION_ROW_LEFT=129, barcos desde 0.15.0) tambien en < 90
+        // (MySoft AnimatePacket.php decodePayload: getProtocol() < 90 -> getByte() + getEntityRuntimeId
+        // (long BE) + getLFloat si action & 0x80). Nukkit-MOT AnimatePacket.decode (protocol
+        // < v1_21_130_28) exige ese float para acciones ROW (AnimatePacket.java:48-50): omitirlo
+        // deja el buffer vacio, getLFloat lanza IndexOutOfBoundsException y Network.java:391 lo
+        // envuelve como IllegalStateException("Unable to decode AnimatePacket") dentro del lote
+        // (RakNetPlayerSession: "Failed to decode batch packet") -> desconexion al montar/remar el barco.
+        if ((action & 0x80) != 0) {
+            if (in.remaining() >= 4) {
+                out.writeFloatLE(in.readFloatLE());
+            } else {
+                // Paquete corto/malformado: conservar el mismo patron defensivo del camino 0.14
+                // (translateAnimateInbound014Result escribe 4 bytes en cero) para no desconectar.
+                out.writeFloatLE(0.0f);
+            }
+        }
         return out.toByteArray();
     }
 
@@ -2458,7 +2475,13 @@ public final class PacketTranslator {
             out.writeVarInt(action);
         }
         out.writeEntityRuntimeId(dst, eid);
-        if (!dst.isBefore90() && in.remaining() > 0) {
+        // rowingTime hacia el cliente: en 90-112 el nucleo v113 lo adjunta solo para acciones ROW y
+        // se reenvia tal cual (comportamiento previo, sin cambios). En 0.15.x (80-84) el cliente TAMBIEN
+        // lo lee cuando action & 0x80 (MySoft AnimatePacket.encodePayload: putLFloat si action & 0x80,
+        // sin condicion de version en < 90); omitirlo consumiria 4 bytes ajenos y desincronizaria el
+        // stream del cliente. En 41-70 no cambia nada: el camino before80 retorna antes y Nukkit-Retro
+        // AnimatePacket solo lee el float desde v1_1_0.
+        if (in.remaining() >= 4 && (!dst.isBefore90() || (action & 0x80) != 0)) {
             out.writeFloatLE(in.readFloatLE());
         }
         return out.toByteArray();
