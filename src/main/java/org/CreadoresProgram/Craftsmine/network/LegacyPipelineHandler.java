@@ -20,6 +20,7 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator.InboundResult;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator.LoginSniffResult;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator.OutboundResult;
+import org.CreadoresProgram.Craftsmine.protocol.SetEntityLinkOutbound;
 import org.cloudburstmc.netty.channel.raknet.RakChildChannel;
 import org.cloudburstmc.netty.channel.raknet.packet.RakMessage;
 
@@ -324,11 +325,25 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                     // del CraftingDataPacket (Nukkit-Retro EnchantInventory.java:178 sendEnchantmentList sin
                     // condicion de protocolo para su rango 0.12-1.1.7). En 90-112 el cliente calcula las
                     // opciones localmente (UI moderna) y el metodo las suprime como antes (id no mapeado).
-                    OutboundResult translated = v113Pid == 0x6a
-                            ? LegacyContentMapper.translateEnchantOptionsOutbound(v113Sub, targetProto)
-                            : PacketTranslator.translateOutbound(
-                                    v113Sub, targetProto, config.isAutoBypassResourcePacks015(), registry, state
-                            );
+                    //
+                    // 0x29 (SetEntityLinkPacket) en 41-84: translateOutbound lo suprime (<90) por el
+                    // "0.15 crash fix" de MySoft Boat.php:280, pero ese guard en MySoft solo cubre el
+                    // re-link periodico del bote (Boat.php:203-207); el montaje generico difunde el link
+                    // a TODOS los viewers <90 (MySoft Entity.php:1668 mountEntity -> sendLink) y
+                    // Nukkit-Retro monta igual (EntityVehicle.java:104-118). Sin el paquete, 41-84 nunca
+                    // renderiza el montaje (el DATA_FLAG_RIDING bit 2 ya viaja en la metadata key 0, pero
+                    // solo no adjunta al jinete en esa era). Mismo patron de intercepcion que el 0x6a,
+                    // dejando intacto el despacho general de 90-112 (ids byte-preservados).
+                    OutboundResult translated;
+                    if (v113Pid == 0x6a) {
+                        translated = LegacyContentMapper.translateEnchantOptionsOutbound(v113Sub, targetProto);
+                    } else if (v113Pid == 0x29 && targetProto.isBefore90()) {
+                        translated = SetEntityLinkOutbound.translate(v113Sub, targetProto, state);
+                    } else {
+                        translated = PacketTranslator.translateOutbound(
+                                v113Sub, targetProto, config.isAutoBypassResourcePacks015(), registry, state
+                        );
+                    }
 
                     if (translated.synthesizeResourceComplete() && !state.isBypassedResourcePacks()) {
                         state.setBypassedResourcePacks(true);
