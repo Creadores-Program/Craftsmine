@@ -7,6 +7,8 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
 
+import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
+
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
@@ -14,6 +16,7 @@ import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyContentMapper;
+import org.CreadoresProgram.Craftsmine.protocol.PacketIdMapper;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyStream;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
@@ -227,7 +230,27 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int legacyPid = rawSub[0] & 0xFF;
                 try {
-                    InboundResult translated = PacketTranslator.translateInbound(rawSub, sourceProto, state);
+                    // 41-84 (jinete montado): el cliente 0.14/0.15 es autoridad del vehiculo y reporta
+                    // el movimiento del BARCO en el propio MovePlayerPacket usando el eid de la entidad
+                    // montada (el servidor 0.14 funcional lo consume asi: Nukkit-Retro Player.java:2063-2065,
+                    // riding.setPositionAndRotation; el MoveEntityPacket de esa era nunca lo envia el
+                    // cliente: VeoZax legacy/p70 y p84 MoveEntityPacket.decode() vacio).
+                    // El nucleo canonico 113 NO mueve vehiculos desde MovePlayerPacket (Player.java:4847-4899
+                    // ignora el eid y mueve al PROPIO jinete) y Entity.entityBaseTick (Entity.java:2201
+                    // updatePassengers -> updatePassengerPosition Entity.java:2556-2558) re-asienta al
+                    // jinete en el asiento del barco cada tick: sin conversion, el barco queda clavado
+                    // en su posicion y arrastra de vuelta al jinete aunque el cliente lo vea avanzar.
+                    // Intercepto simetrico a los interceptos outbound 0x6a (encantamientos) y 0x29
+                    // (SetEntityLink): se convierte a MoveEntityAbsolutePacket canonico v113 (0x12), la
+                    // ruta de vehiculos del nucleo (MoveEntityAbsoluteProcessor.java:24-34, soportado
+                    // v113 <= proto < 1.20.60, registrado via Network.java:77 y despachado en
+                    // Player.java:4700-4703 -> EntityBoat.onInput EntityBoat.java:481-483).
+                    InboundResult translated;
+                    if (isLegacyVehicleMovePlayerInbound(rawSub, sourceProto, state)) {
+                        translated = new InboundResult(buildLegacyVehicleMoveAbsoluteInbound(rawSub, sourceProto), false);
+                    } else {
+                        translated = PacketTranslator.translateInbound(rawSub, sourceProto, state);
+                    }
                     if (translated.suppress() || translated.canonicalPacket() == null) {
                         metrics.recordDroppedPacket();
                         if (!config.isSuppressUnknownPackets()) {
@@ -508,6 +531,144 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             );
         }
         ctx.fireExceptionCaught(cause);
+    }
+
+    /**
+     * 41-84: detecta el MovePlayerPacket entrante que trae el movimiento del VEHICULO (barco)
+     * reportado por el cliente montado, es decir, cuyo campo eid NO es el eid del propio jugador.
+     *
+     * Condiciones (espejo exacto del preprocesado de translateInbound y de la alineacion de eid de
+     * translateMovePlayerInbound014Result en PacketTranslator):
+     *   - Solo protocolos < 90 (41-84): en esa era el cliente no envia MoveEntityPacket
+     *     (VeoZax legacy/p70 y p84 MoveEntityPacket.decode() vacio) y el montado reporta el vehiculo
+     *     por MovePlayerPacket (Nukkit-Retro Player.java:2063-2065). 90-112 sin cambios (NO VERIFICADO).
+     *   - Wrapper 0x8e de 0.14.x consumido igual que en translateInbound (Network.java:218-227 de
+     *     Nukkit-Retro): legacyPid = rawSub[1] y payload desde offset 2; en 0.15 sin wrapper,
+     *     legacyPid = rawSub[0] y payload desde offset 1.
+     *   - El pid mapea a MovePlayerPacket canonico (0x13) via PacketIdMapper.toV113.
+     *   - El eid inicial (long BE en 41-84: LegacyStream.readEntityRuntimeId -> readLongBE para
+     *     ambas familias) es positivo, distinto del eid del jugador y, en 0.14, distinto del eid
+     *     zigzag de alineacion con StartGamePacket y dentro de 32 bits (mismas reglas que
+     *     translateMovePlayerInbound014Result: eid == localWireEid || eid == 0 || eid < 0 ||
+     *     eid > 0xFFFFFFFF se trata como self-move).
+     *
+     * El nucleo re-valida todo en MoveEntityAbsoluteProcessor (player.riding.getId() == pk.eid &&
+     * riding.isControlling(jinete)), por lo que un cliente sin montura que fingiera el eid de un
+     * barco no provoca ningun efecto.
+     *
+     * @return true si el sub-paquete es un movimiento de vehiculo que debe convertirse a
+     *         MoveEntityAbsolute canonico; false si es un self-move (o ilegible) y debe seguir por
+     *         PacketTranslator.translateInbound sin cambios.
+     */
+    public static boolean isLegacyVehicleMovePlayerInbound(byte[] rawSub, LegacyProtocol source, LegacySessionState state) {
+        if (rawSub == null || rawSub.length < 2 || source == null
+                || source.getProtocol() >= 90
+                || state == null || state.getPlayerEntityId() <= 0L) {
+            return false;
+        }
+        try {
+            int pidOffset = 1;
+            if (source.isBefore80() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
+                pidOffset = 2;
+            }
+            if (rawSub.length < pidOffset) {
+                return false;
+            }
+            int legacyId = rawSub[pidOffset - 1] & 0xFF;
+            int v113Id = PacketIdMapper.toV113(source, legacyId);
+            if ((v113Id & 0xFF) != (ProtocolInfo_v113.MOVE_PLAYER_PACKET & 0xFF)) {
+                return false;
+            }
+            LegacyStream in = LegacyStream.reader(rawSub, pidOffset, rawSub.length - pidOffset);
+            long eid = in.readEntityRuntimeId(source); // 41-84: long BE en ambas familias
+            long playerEid = state.getPlayerEntityId();
+            if (eid <= 0L || eid == playerEid) {
+                return false;
+            }
+            if (source.isBefore80()) {
+                long localWireEid = (playerEid >>> 1) ^ -(playerEid & 1L);
+                if (eid == localWireEid || eid > 0xFFFFFFFFL) {
+                    return false; // self-move o basura: mismas reglas de alineacion 0.14
+                }
+            }
+            return true;
+        } catch (RuntimeException truncatedOrGarbage) {
+            return false;
+        }
+    }
+
+    /**
+     * Convierte el MovePlayerPacket vehicular de 41-84 (eid = eid del barco montado) en un
+     * MoveEntityAbsolutePacket canonico v113 (0x12 = ProtocolInfo_v113.MOVE_ENTITY_PACKET).
+     *
+     * Ruta canonica del nucleo que lo consume (verificada en Nukkit-MOT):
+     *   - MoveEntityAbsoluteProcessor.handle (MoveEntityAbsoluteProcessor.java:24-34; soportado
+     *     para protocol >= v1_1_0 y < v1_20_60 segun isSupported, registrado via Network.java:77
+     *     DataPacketManager.registerDefaultProcessors y despachado en Player.java:4700-4703)
+     *     exige player.riding.getId() == pk.eid && riding.isControlling(jinete) y llama a
+     *     EntityBoat.onInput(pk.x, pk.y, pk.z, pk.headYaw) (EntityBoat.java:481-483), que hace
+     *     setPositionAndRotation(x, y - getBaseOffset(), z, headYaw % 360, 0), con
+     *     getBaseOffset() = 0.375 (EntityBoat.java:109-111).
+     *
+     * Conversion de coordenadas (verificada contra Nukkit-Retro, servidor 0.14 funcional):
+     *   - Nukkit-Retro Player.java:2064: riding.setPositionAndRotation(x, y - 1, z,
+     *     (headYaw + 90) % 360, 0) -> el wire 41-84 trae y = barco.y + 1 y boatYaw = headYaw + 90.
+     *   - El canonico v113 espera y = barco.y + baseOffset (Entity.broadcastMovement,
+     *     Entity.java:2389: pk.y = this.y + this.getBaseOffset()) -> y' = (y_wire - 1) + 0.375.
+     *   - 0.15 (80-84) comparte la estructura exacta del MovePlayerPacket con 0.14 (VeoZax
+     *     legacy/p70 y legacy/p84 MovePlayerPacket: eid long BE, xyz/yaw/bodyYaw/pitch float BE,
+     *     mode, onGround), por lo que se aplica el mismo mapeo; convencion de y/yaw del cliente
+     *     0.15 real NO VERIFICADA en vivo hasta la prueba con cliente.
+     *
+     * La difusion a los demas visores ya existe y no se toca: Entity.broadcastMovement
+     * (Entity.java:2383-2400) emite MoveEntityAbsolute y PacketTranslator.translateMoveEntityOutbound
+     * (PacketTranslator.java:1830-1871) ya lo traduce a 0x9C (0.14, yaw en grados float BE) y
+     * 0x0F (0.15, bytes de rotacion).
+     *
+     * Estructura del paquete canonico emitido (decode v113 de MoveEntityAbsolutePacket.java:45-58,
+     * rama protocol < v1_2_0): pid 0x12 + eid (unsigned varint/varlong, mismo encoding que ya usa
+     * el puente para v113) + x/y/z float LE + pitch/yaw/headYaw como bytes de rotacion
+     * (BinaryStream.java:2473-2475: (byte) (rotacion / (360d / 256d))) + flags byte
+     * (FLAG_GROUND = 0x01, FLAG_TELEPORT = 0).
+     *
+     * @return paquete canonico completo (pid + payload) listo para forwardCanonicalInbound.
+     */
+    public static byte[] buildLegacyVehicleMoveAbsoluteInbound(byte[] rawSub, LegacyProtocol source) {
+        int pidOffset = 1;
+        if (source.isBefore80() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
+            pidOffset = 2;
+        }
+        LegacyStream in = LegacyStream.reader(rawSub, pidOffset, rawSub.length - pidOffset);
+        long vehicleEid = in.readEntityRuntimeId(source); // 41-84: long BE
+        float[] pos = in.readVector3(source); // < 90: float BE
+        // Estructura 41-84 (VeoZax legacy/p70 y p84 MovePlayerPacket): xyz, yaw, bodyYaw(=headYaw),
+        // pitch en float BE; luego mode y onGround.
+        in.readFloatBE(); // yaw del paquete: el barco usa headYaw + 90 (Nukkit-Retro)
+        float headYaw = in.readFloatBE();
+        in.readFloatBE(); // pitch del jinete: no aplica al barco
+        boolean onGround = false;
+        if (in.remaining() > 0) {
+            in.readByte(); // mode (MODE_NORMAL en movimiento de vehiculo)
+            if (in.remaining() > 0) {
+                onGround = in.readBoolean();
+            }
+        }
+
+        float boatYaw = (headYaw + 90f) % 360f;
+        if (boatYaw < 0f) {
+            boatYaw += 360f;
+        }
+        float boatY = pos[1] - 0.625f; // (y_wire - 1.0 [mapeo Nukkit-Retro]) + 0.375 [baseOffset canonico]
+
+        LegacyStream out = LegacyStream.writer(24);
+        out.writeByte(ProtocolInfo_v113.MOVE_ENTITY_PACKET); // 0x12 canonico
+        out.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, vehicleEid);
+        out.writeVector3(LegacyProtocol.PROTOCOL_113, pos[0], boatY, pos[2]);
+        out.writeByte((int) (0d / (360d / 256d))); // pitch del barco = 0
+        out.writeByte((int) (boatYaw / (360d / 256d))); // yaw
+        out.writeByte((int) (boatYaw / (360d / 256d))); // headYaw = yaw del barco (onInput)
+        out.writeByte(onGround ? 0x01 : 0x00); // FLAG_GROUND; FLAG_TELEPORT = 0
+        return out.toByteArray();
     }
 
     private void forwardCanonicalInbound(
