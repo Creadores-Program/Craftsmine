@@ -73,6 +73,7 @@ public final class SetEntityLinkOutbound {
         long from = in.readUnsignedVarLong();
         long to = in.readUnsignedVarLong();
         int type = in.readByte();
+        trackRidingVehicle(state, from, to, type);
         LegacyStream out = LegacyStream.writer(24);
         out.writeByte(legacyId & 0xFF);
         // writeEntityUniqueId(<90) = writeLongBE (LegacyStream.java:448-454). toLegacy014EntityId
@@ -83,5 +84,39 @@ public final class SetEntityLinkOutbound {
         out.writeEntityUniqueId(dst, PacketTranslator.toLegacy014EntityId(dst, to, state));
         out.writeByte(type);
         return PacketTranslator.OutboundResult.forward(out.toByteArray());
+    }
+
+    /**
+     * Aprende del link saliente el eid canonico v113 del vehiculo montado por ESTE jugador, para que
+     * el pipeline inbound pueda derivar el movimiento del barco desde el propio MovePlayerPacket del
+     * jinete 41-84 (mecanica Nukkit-Retro Player.java:2061-2067: el servidor 0.14 funcional mueve
+     * el vehiculo montado desde el MovePlayerPacket del jinete sin atender al eid del paquete).
+     *
+     * Orden del wire v113 (SetEntityLinkPacket.encode:32-33 + Entity.broadcastLinkPacket
+     * Entity.java:2532-2539): from = vehicleUniqueId (vehiculo), to = riderUniqueId (jinete),
+     * ambos unsigned varint sin zigzag (DataPacket.getEntityUniqueId protocol &lt; v1_2_0). Tipos
+     * (SetEntityLinkPacket.java:10-12): TYPE_REMOVE=0, TYPE_RIDE=1, TYPE_PASSENGER=2. El link se
+     * difunde a TODOS los viewers, por lo que solo se aprende cuando el jinete del link es el
+     * jugador de esta sesion (to == playerEntityId, fijado por translateStartGameOutbound:1499).
+     *
+     * Solo TYPE_RIDE (asiento de control) se rastrea: el pasajero (asiento 2, TYPE_PASSENGER) no
+     * controla el vehiculo y el nucleo lo rechazaria en EntityBoat.isControlling
+     * (EntityBoat.java:370-372: passengers.indexOf(entity) == 0). El desmonte (TYPE_REMOVE) limpia
+     * el rastro solo si el jinete que desmonta es este jugador y el vehiculo coincide.
+     */
+    private static void trackRidingVehicle(LegacySessionState state, long from, long to, int type) {
+        if (state == null || from <= 0L) {
+            return;
+        }
+        long playerEid = state.getPlayerEntityId();
+        if (playerEid <= 0L) {
+            return;
+        }
+        if (type == cn.nukkit.network.protocol.SetEntityLinkPacket.TYPE_RIDE && to == playerEid) {
+            state.setVehicleEntityId(from);
+        } else if (type == cn.nukkit.network.protocol.SetEntityLinkPacket.TYPE_REMOVE
+                && to == playerEid && state.getVehicleEntityId() == from) {
+            state.setVehicleEntityId(-1L);
+        }
     }
 }

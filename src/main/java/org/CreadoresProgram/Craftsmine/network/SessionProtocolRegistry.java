@@ -38,6 +38,12 @@ public final class SessionProtocolRegistry {
         private volatile boolean bypassedResourcePacks;
         private volatile boolean modernDetached;
         private volatile long playerEntityId = -1L;
+        /**
+         * Eid canonico v113 del VEHICULO montado por este jugador (barco/vagon), aprendido del
+         * SetEntityLinkPacket (0x29) saliente traducido por SetEntityLinkOutbound: from=vehiculo,
+         * to=jinete (Nukkit-MOT Entity.broadcastLinkPacket escribe vehicleUniqueId primero). -1 = sin montura.
+         */
+        private volatile long vehicleEntityId = -1L;
         private final long connectedAtMillis;
         private final Map<Long, EntitySpawnInfo> spawnedEntities = new ConcurrentHashMap<>();
         private final Map<Long, UUID> trackedPlayerUuids = new ConcurrentHashMap<>();
@@ -110,6 +116,14 @@ public final class SessionProtocolRegistry {
 
         public void setPlayerEntityId(long playerEntityId) {
             this.playerEntityId = playerEntityId;
+        }
+
+        public long getVehicleEntityId() {
+            return vehicleEntityId;
+        }
+
+        public void setVehicleEntityId(long vehicleEntityId) {
+            this.vehicleEntityId = vehicleEntityId;
         }
 
         public long getConnectedAtMillis() {
