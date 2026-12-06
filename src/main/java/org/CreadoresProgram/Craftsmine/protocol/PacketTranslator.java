@@ -2946,28 +2946,53 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         int flags = in.readUnsignedVarInt();
         int cmdPerm = in.readUnsignedVarInt();
-        // MySoft AdventureSettingsPacket (< 90):
-        // WORLD_IMMUTABLE=0x01, NO_PVP=0x02, PRE_V_0_15_0_AUTO_JUMP=0x40, PRE_V_0_15_0_ALLOW_FLIGHT=0x80, PRE_V_0_15_0_NO_CLIP=0x100
-        int mappedFlags = 0;
+        // Layout de era 0.13-0.15, identico para 41-70 y 80-84 (payload = 3 x intBE:
+        // flags, userPermission, globalPermission - Multiversion-014 legacy/p84/AdventureSettingsPacket.php:44-49
+        // con pack("N") BE; Nukkit-Retro AdventureSettingsPacket.encode:107-110 con Binary.writeInt BE):
+        //   0x01 world_immutable, 0x02 no_pvp, 0x04 no_pvm, 0x08 no_pve,
+        //   0x40 auto_jump, 0x80 can_switch_between_walking_and_flying, 0x100 noclip.
+        // MySoft nombra estos bits PRE_V_0_15_0_* pero los aplica a TODO < 90 (Player.syncAbilities:1873-1888)
+        // y Neko-OLD -servidor de era con CURRENT_PROTOCOL=v0_15_10 y solo 81-84 aceptados
+        // (ProtocolInfo.java:26-31)- usa estos mismos bits para 0.15 (AdventureSettings.update:79-103).
+        // El layout moderno (AUTO_JUMP=0x20/ALLOW_FLIGHT=0x40/NO_CLIP=0x80) llega con los VarInts
+        // de 0.16+ (>= 90), que aqui es passthrough intacto.
+        //
+        // Convencion de era: no_pvp|no_pvm|no_pve SIEMPRE activos ("Remove hit markers client-side",
+        // Neko-OLD AdventureSettings.update:81-83; Multiversion-014 Player.syncAbilities:1014-1016
+        // para todo < 90). El cliente 0.15 predice el golpe localmente (flash rojo + mHurtTime que
+        // decae por tick) aunque el nucleo 113 rechace el ataque en silencio (victima creativa:
+        // InteractProcessor_v113.handleAttack:115-118 retorna antes de target.attack sin difundir
+        // nada). Estos bits desactivan esa prediccion local y dejan el feedback de dano 100%
+        // impulsado por los broadcasts del servidor (EntityEvent HURT_ANIMATION), igualando el
+        // comportamiento ya verificado de 41-70 y 113 (el cliente 1.x bloquea hurtEffects locales
+        // con mAbilities.mInvulnerable, mcpe100-src Player.cpp:1375-1382).
+        int mappedFlags = 0x02 | 0x04 | 0x08; // no_pvp | no_pvm | no_pve: base fija de era (< 90)
         if ((flags & 0x01) != 0) {
-            mappedFlags |= 0x01;
+            mappedFlags |= 0x01; // v113 WORLD_IMMUTABLE -> world_immutable
         }
         if ((flags & 0x02) != 0) {
-            mappedFlags |= 0x02;
+            mappedFlags |= 0x04; // v113 NO_PVM -> no_pvm (ya cubierto por la base fija)
+        }
+        if ((flags & 0x04) != 0) {
+            mappedFlags |= 0x08; // v113 NO_MVP -> no_pve (ya cubierto por la base fija)
         }
         if ((flags & 0x20) != 0) {
-            mappedFlags |= 0x40;
+            mappedFlags |= 0x40; // v113 AUTO_JUMP -> auto_jump de era pre-varint
         }
         if ((flags & 0x40) != 0) {
-            mappedFlags |= 0x80;
+            mappedFlags |= 0x80; // v113 ALLOW_FLIGHT -> can_switch_between_walking_and_flying
         }
         if ((flags & 0x80) != 0) {
-            mappedFlags |= 0x100;
+            mappedFlags |= 0x100; // v113 NO_CLIP -> noclip
         }
+        // v113 SHOW_NAME_TAGS (0x10), WORLD_BUILDER (0x100), FLYING (0x200) y MUTED (0x400) no
+        // tienen bit equivalente en 0.13-0.15 y se descartan (la tabla de era termina en 0x100 noclip,
+        // Neko-OLD AdventureSettings.update:67-78). entityUniqueId es campo 1.2+ (>= 130) y no existe
+        // en el alambre < 90.
         LegacyStream out = LegacyStream.writer(12);
         out.writeIntBE(mappedFlags);
         out.writeIntBE(Math.min(2, cmdPerm));
-        out.writeIntBE(2); // PERMISSION_HOST
+        out.writeIntBE(2); // PERMISSION_HOST (Neko-OLD update:107-108 manda userPermission=0x2/globalPermission=0x2)
         return out.toByteArray();
     }
 
