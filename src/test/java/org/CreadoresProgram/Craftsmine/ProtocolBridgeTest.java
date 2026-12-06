@@ -1458,14 +1458,15 @@ class ProtocolBridgeTest {
         long expected105 = (1L << 24) | (1L << 25); // TAMED(28)->24, LEASHED(30)->25
         assertEquals(expected105, mr105.readVarLong());
 
-        // AdventureSettings 0.15.x outbound flags (AUTO_JUMP 0x20->0x40, ALLOW_FLIGHT 0x40->0x80, WORLD_BUILDER/FLYING filtrados)
+        // AdventureSettings 0.15.x outbound flags: base fija de era no_pvp|no_pvm|no_pve (0x0E) +
+        // AUTO_JUMP 0x20->0x40, ALLOW_FLIGHT 0x40->0x80; WORLD_BUILDER/FLYING filtrados (sin bit < 90)
         LegacyStream advV113 = LegacyStream.writer(16);
         advV113.writeByte(ProtocolInfo_v113.ADVENTURE_SETTINGS_PACKET & 0xFF);
         advV113.writeUnsignedVarInt(0x20 | 0x40 | 0x100 | 0x200);
         advV113.writeUnsignedVarInt(1);
         LegacyStream ar = LegacyStream.reader(PacketTranslator.translateOutbound(advV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true).legacyPacket());
         assertEquals(0x31, ar.readByte());
-        assertEquals(0x40 | 0x80, ar.readIntBE());
+        assertEquals(0x0E | 0x40 | 0x80, ar.readIntBE());
         assertEquals(1, ar.readIntBE());
         assertEquals(2, ar.readIntBE());
     }
