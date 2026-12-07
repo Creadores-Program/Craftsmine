@@ -1059,7 +1059,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
      *   - El canonico v113 espera y = barco.y + baseOffset (Entity.broadcastMovement,
      *     Entity.java:2389: pk.y = this.y + this.getBaseOffset()) -> y' = (y_wire - 1) + 0.375.
      *   - 0.15 (80-84) comparte la estructura exacta del MovePlayerPacket con 0.14 (VeoZax
-     *     legacy/p70 y p84 MovePlayerPacket: eid long BE, xyz/yaw/bodyYaw/pitch float BE,
+     *     legacy/p70 y legacy/p84 MovePlayerPacket: eid long BE, xyz/yaw/bodyYaw/pitch float BE,
      *     mode, onGround), por lo que se aplica el mismo mapeo; convencion de y/yaw del cliente
      *     0.15 real NO VERIFICADA en vivo hasta la prueba con cliente.
      *
