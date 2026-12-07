@@ -409,6 +409,26 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                         if (targetProto.isBefore80() && (legacyPacketBytes[0] & 0xFF) == 0xBA) {
                             legacyPacketBytes = LegacyStream.reorderCraftingDataFurnaceLast014(legacyPacketBytes);
                         }
+                        // 0.14.x (41-70): Nukkit-MOT nunca emite ExplodePacket en su Explosion (la
+                        // clase solo se registra en el pool v113, Network.java:612, sin uso en el
+                        // nucleo), pero toda explosion de era la lleva (Nukkit-Retro
+                        // Explosion.java:197-203, MySoft Explosion.php:269-274, Multiversion-014
+                        // AnyVersionManager.php:239-251). La particula HugeExplodeSeed (LevelEvent
+                        // v113 evid 0x4000|16) llega en CADA explosion (Explosion.java:404) en el
+                        // mismo lote que los UpdateBlockPacket de los bloques destruidos:
+                        // sintetizar la ExplodePacket 0xA1 de era ANTES del evento de particula
+                        // (mismo orden que Nukkit-Retro) y solo para 41-70; 80-112 y 113 intactos.
+                        if (targetProto.isBefore80() && v113Pid == (ProtocolInfo_v113.LEVEL_EVENT_PACKET & 0xFF)) {
+                            byte[] explode014 = LegacyStream.trySynthesizeExplosion014(v113Sub, targetProto);
+                            if (explode014 != null) {
+                                legacySubs.add(explode014);
+                                logger.debug(
+                                        Category.PACKET,
+                                        String.format("ExplodePacket 0xA1 de era sintetizada [%s | p%d]",
+                                                state.getUsername(), targetProto.getProtocol())
+                                );
+                            }
+                        }
                         legacySubs.add(legacyPacketBytes);
                     }
                 } catch (RuntimeException subEx) {
