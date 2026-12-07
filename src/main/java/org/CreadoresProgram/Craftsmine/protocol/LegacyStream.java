@@ -641,6 +641,73 @@ public final class LegacyStream {
         b[off + 3] = (byte) v;
     }
 
+    /**
+     * Sintetiza la ExplodePacket de era 0.14.x (0xA1) a partir del sub-paquete v113 del
+     * LevelEventPacket de la particula de explosion (HugeExplodeSeedParticle), para protocolos
+     * 41-70 (&lt; 80) unicamente. Mismo patron de util estatica de era 0.14.x que
+     * {@link #reorderCraftingDataFurnaceLast014(byte[])}.
+     *
+     * <p>Causa raiz: Nukkit-MOT nunca emite {@code ExplodePacket_v113} en su Explosion (la clase
+     * solo se registra en el pool v113, Network.java:612, sin ningun uso en el nucleo), mientras
+     * que TODAS las referencias de era la envian como parte de cada explosion: Nukkit-Retro
+     * Explosion.java:197-203 (ExplodePacket con pos/radio/records via addChunkPacket, ANTES de la
+     * particula y el sonido), MySoft Explosion.php:269-274 y Multiversion-014
+     * AnyVersionManager.php:239-251 (el proxy de VeoZax traduce la ExplodePacket moderna al
+     * formato p70/p84 para sus clientes 0.14.x). El cliente 0.14.x recibia la secuencia de
+     * explosion (UpdateBlockPacket de los bloques destruidos + particula + sonido) SIN la
+     * ExplodePacket que acompana a toda explosion de era y crasheaba.
+     *
+     * <p>Disparador: la particula HugeExplodeSeed llega en CADA explosion (Explosion.java:404,
+     * WeakExplosion.java:227, StrongExplosion.java:240) como LevelEventPacket v113 (pid 0x1a,
+     * ProtocolInfo_v113.LEVEL_EVENT_PACKET) con evid = 0x4000|16: Nukkit-MOT resuelve el id
+     * multiversion de la semilla (Particle.TYPE_HUGE_EXPLODE_SEED=17 declarado moderno) para
+     * protocolo 113 con Particle.getStandardMultiversionId (Particle.java:207-216: -1 para
+     * id &gt;= 9 cuando protocol &lt; v1_17_10), resultando 16 en el alambre v113.
+     *
+     * <p>Formato de salida (Multiversion-014 legacy/p70/ExplodePacket.php:50-64, byte a byte):
+     * pid 0xA1 + x/y/z/radius como FloatBE + IntBE(count); la posicion es la de la particula
+     * (= fuente de la explosion, Explosion.java:404 usa this.source); count=0 es valido de era
+     * (Nukkit-Retro la envia igual con affectedBlocks vacia, p.ej. mobGriefing desactivado; los
+     * bloques destruidos ya viajan como UpdateBlockPacket en el mismo lote) y el radio usa la
+     * fuerza por defecto 4.0 de EntityExplosionPrimeEvent (EntityPrimedTNT.java:164).
+     *
+     * @param v113Sub sub-paquete v113 completo (pid 0x1a + payload), tal como llega del lote saliente
+     * @param dst     protocolo destino; solo 41-70 sintetiza
+     * @return la ExplodePacket 0xA1 lista para el lote 0.14.x, o null si el sub-paquete no es
+     *         el LevelEvent de la particula de explosion o el destino no es 41-70
+     */
+    public static byte[] trySynthesizeExplosion014(byte[] v113Sub, LegacyProtocol dst) {
+        if (dst == null || !dst.isBefore80()) {
+            return null;
+        }
+        if (v113Sub == null
+                || v113Sub.length < 14
+                || (v113Sub[0] & 0xFF) != 0x1a) { // ProtocolInfo_v113.LEVEL_EVENT_PACKET
+            return null;
+        }
+        try {
+            LegacyStream in = LegacyStream.reader(v113Sub, 1, v113Sub.length - 1);
+            int evid = in.readVarInt();
+            if (evid != (0x4000 | 16)) {
+                return null;
+            }
+            float[] pos = in.readVector3(LegacyProtocol.PROTOCOL_113);
+
+            int legacyId = PacketIdMapper.toLegacy(dst, 0x18); // ProtocolInfo_v113.EXPLODE_PACKET
+            if (legacyId == PacketIdMapper.UNMAPPED) {
+                return null;
+            }
+            LegacyStream out = LegacyStream.writer(20);
+            out.writeByte(legacyId & 0xFF);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+            out.writeFloatBE(4.0f);
+            out.writeIntBE(0);
+            return out.toByteArray();
+        } catch (RuntimeException malformed) {
+            return null;
+        }
+    }
+
     public record LegacySlot(int id, int meta, int count, byte[] nbt, String[] canPlaceOn, String[] canDestroy) {
         public static final LegacySlot AIR = new LegacySlot(0, 0, 0, new byte[0], new String[0], new String[0]);
     }
