@@ -1148,30 +1148,63 @@ class Legacy014ProtocolBridgeTest {
 
     @Test
     void test014HurtCompanionMotionAndEntityDataPacketsRespectLocalAndThirdPersonEid() {
+        int[] p014 = {41, 45, 46, 60, 70};
+        for (int proto : p014) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, proto);
+            state.setPlayerEntityId(1L);
+            state.trackEntity(42L, 32, 32);
+
+            // SetEntityMotion (knockback) al jugador local #1 -> 0xAE + intBE(1) + longBE(-1L) + Vector3BE = 25 bytes
+            byte[] selfMotion = buildV113SetEntityMotion(1L, 0.25f, 0.40f, -0.15f);
+            PacketTranslator.OutboundResult selfMotionOut = PacketTranslator.translateOutbound(
+                    selfMotion, target, true, null, state);
+            assertFalse(selfMotionOut.suppress());
+            assertEquals(25, selfMotionOut.legacyPacket().length, "0xAE debe incluir count=1 (25B) proto=" + proto);
+            LegacyStream smr = LegacyStream.reader(selfMotionOut.legacyPacket());
+            assertEquals(0xAE, smr.readByte());
+            assertEquals(1, smr.readIntBE());
+            assertEquals(-1L, smr.readLongBE());
+            assertEquals(0.25f, smr.readFloatBE(), 0.0001f);
+            assertEquals(0.40f, smr.readFloatBE(), 0.0001f);
+            assertEquals(-0.15f, smr.readFloatBE(), 0.0001f);
+            assertEquals(0, smr.remaining());
+
+            // Jugador local con eid par (2L -> wireEid 1L) e impar (3L -> wireEid -2L)
+            LegacySessionState stateP2 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
+            stateP2.setPlayerEntityId(2L);
+            LegacyStream p2mr = LegacyStream.reader(PacketTranslator.translateOutbound(
+                    buildV113SetEntityMotion(2L, 0.1f, 0.35f, -0.1f), target, true, null, stateP2).legacyPacket());
+            assertEquals(0xAE, p2mr.readByte());
+            assertEquals(1, p2mr.readIntBE());
+            assertEquals(1L, p2mr.readLongBE());
+
+            LegacySessionState stateP3 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
+            stateP3.setPlayerEntityId(3L);
+            LegacyStream p3mr = LegacyStream.reader(PacketTranslator.translateOutbound(
+                    buildV113SetEntityMotion(3L, 0.1f, 0.35f, -0.1f), target, true, null, stateP3).legacyPacket());
+            assertEquals(0xAE, p3mr.readByte());
+            assertEquals(1, p3mr.readIntBE());
+            assertEquals(-2L, p3mr.readLongBE());
+
+            // SetEntityMotion a tercera entidad -> intBE(1) + eid 42L (25 bytes)
+            byte[] mobMotion = buildV113SetEntityMotion(42L, 0.1f, 0.35f, 0.1f);
+            PacketTranslator.OutboundResult mobMotionOut = PacketTranslator.translateOutbound(
+                    mobMotion, target, true, null, state);
+            assertEquals(25, mobMotionOut.legacyPacket().length);
+            LegacyStream mmr = LegacyStream.reader(mobMotionOut.legacyPacket());
+            assertEquals(0xAE, mmr.readByte());
+            assertEquals(1, mmr.readIntBE());
+            assertEquals(42L, mmr.readLongBE());
+            assertEquals(0.1f, mmr.readFloatBE(), 0.0001f);
+            assertEquals(0.35f, mmr.readFloatBE(), 0.0001f);
+            assertEquals(0.1f, mmr.readFloatBE(), 0.0001f);
+            assertEquals(0, mmr.remaining());
+        }
+
         LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, 70);
         state.setPlayerEntityId(1L);
         state.trackEntity(42L, 32, 32);
-
-        // SetEntityMotion (knockback) al jugador local -> 0xAE con wireEid = -1L
-        byte[] selfMotion = buildV113SetEntityMotion(1L, 0.25f, 0.40f, -0.15f);
-        PacketTranslator.OutboundResult selfMotionOut = PacketTranslator.translateOutbound(
-                selfMotion, LegacyProtocol.PROTOCOL_70, true, null, state);
-        assertFalse(selfMotionOut.suppress());
-        LegacyStream smr = LegacyStream.reader(selfMotionOut.legacyPacket());
-        assertEquals(0xAE, smr.readByte());
-        assertEquals(-1L, smr.readLongBE());
-        assertEquals(0.25f, smr.readFloatBE(), 0.0001f);
-        assertEquals(0.40f, smr.readFloatBE(), 0.0001f);
-        assertEquals(-0.15f, smr.readFloatBE(), 0.0001f);
-        assertEquals(0, smr.remaining());
-
-        // SetEntityMotion a tercera entidad -> conserva eid 42L
-        byte[] mobMotion = buildV113SetEntityMotion(42L, 0.1f, 0.35f, 0.1f);
-        PacketTranslator.OutboundResult mobMotionOut = PacketTranslator.translateOutbound(
-                mobMotion, LegacyProtocol.PROTOCOL_70, true, null, state);
-        LegacyStream mmr = LegacyStream.reader(mobMotionOut.legacyPacket());
-        assertEquals(0xAE, mmr.readByte());
-        assertEquals(42L, mmr.readLongBE());
 
         // SetEntityData (0x27 -> 0xAD) al jugador local -> wireEid = -1L; tercera entidad -> 42L
         PacketTranslator.OutboundResult selfDataOut = PacketTranslator.translateOutbound(
@@ -1186,7 +1219,8 @@ class Legacy014ProtocolBridgeTest {
         assertEquals(0xAD, mdr.readByte());
         assertEquals(42L, mdr.readLongBE());
 
-        // No regresion en 0.15.x (80, 84) y 0.16..1.1.x (91, 105): eid=1L NO debe zigzaguearse
+        // No regresion en 0.15.x (80, 84) y 0.16..1.1.x (91, 105): eid=1L NO debe zigzaguearse y NO lleva count BE
+        byte[] selfMotion = buildV113SetEntityMotion(1L, 0.25f, 0.40f, -0.15f);
         byte[] hurt = buildV113EntityEvent(1L, EntityEventPacket.HURT_ANIMATION, 0);
         for (LegacyProtocol modernLegacy : new LegacyProtocol[]{
                 LegacyProtocol.PROTOCOL_80, LegacyProtocol.PROTOCOL_84,
@@ -1199,9 +1233,18 @@ class Legacy014ProtocolBridgeTest {
 
             PacketTranslator.OutboundResult rMo = PacketTranslator.translateOutbound(
                     selfMotion, modernLegacy, true, null, state);
-            LegacyStream mr = LegacyStream.reader(rMo.legacyPacket());
-            mr.readByte();
-            assertEquals(1L, mr.readEntityRuntimeId(modernLegacy), "motion eid intacto para " + modernLegacy);
+            if (!modernLegacy.isBefore90()) {
+                // 90+: sin prefijo int32BE count
+                LegacyStream mr = LegacyStream.reader(rMo.legacyPacket());
+                mr.readByte();
+                assertEquals(1L, mr.readEntityRuntimeId(modernLegacy), "motion eid intacto para " + modernLegacy);
+            } else {
+                // 80-84: pid + longBE(eid) + 3 floats BE = exactos 21 bytes (sin intBE count=1)
+                assertEquals(21, rMo.legacyPacket().length, "0.15.x 0x23 no debe llevar count=1");
+                LegacyStream mr = LegacyStream.reader(rMo.legacyPacket());
+                mr.readByte();
+                assertEquals(1L, mr.readLongBE());
+            }
         }
     }
 }

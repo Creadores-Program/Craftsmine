@@ -2400,6 +2400,13 @@ public final class PacketTranslator {
         float[] motion = in.readVector3(LegacyProtocol.PROTOCOL_113);
         long wireEid = toLegacy014EntityId(dst, eid, state);
         LegacyStream out = LegacyStream.writer(24);
+        if (dst.isBefore80()) {
+            // 0.14.x (41-70): SetEntityMotionPacket (0xAE) reads a 4-byte BE int entry count before
+            // [longBE eid, floatBE mx, my, mz] (Multiversion-014 legacy/p70/SetEntityMotionPacket.php:48-57,
+            // matching MoveEntityPacket 0x9C). Without this count, local wireEid = -1L exposed 0xFFFFFFFF
+            // (~4.29B entries) as the count and crashed the client on knockback damage.
+            out.writeIntBE(1);
+        }
         out.writeEntityRuntimeId(dst, wireEid);
         out.writeVector3(dst, motion[0], motion[1], motion[2]);
         return out.toByteArray();
