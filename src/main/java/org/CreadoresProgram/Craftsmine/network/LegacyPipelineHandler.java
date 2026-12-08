@@ -7,6 +7,9 @@ import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
 
+import cn.nukkit.Player;
+import cn.nukkit.Server;
+import cn.nukkit.entity.data.Skin;
 import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
@@ -14,6 +17,7 @@ import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
+import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.SkinSnapshot;
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyContentMapper;
 import org.CreadoresProgram.Craftsmine.protocol.PacketIdMapper;
@@ -27,9 +31,11 @@ import org.CreadoresProgram.Craftsmine.protocol.SetEntityLinkOutbound;
 import org.cloudburstmc.netty.channel.raknet.RakChildChannel;
 import org.cloudburstmc.netty.channel.raknet.packet.RakMessage;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Handler Netty bidireccional inyectado antes de "nukkit-handler" en RakChildChannel.
@@ -82,6 +88,14 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             return;
         }
 
+        // Sesion canonica 1.1 (113) registrada en el sniff del login: protocolo nativo del
+        // nucleo, cero traduccion inbound. Solo se parchean las skins del PlayerListPacket
+        // saliente (writeCanonicalV113Outbound, mismo metodo de reemplazo que 41-112).
+        if (state != null && state.getProtocol() == LegacyProtocol.PROTOCOL_113) {
+            ctx.fireChannelRead(msg);
+            return;
+        }
+
         int readerIdx = content.readerIndex();
         int firstByte = content.getUnsignedByte(readerIdx);
         if (firstByte != 0xfe && firstByte != 0x8e) {
@@ -122,6 +136,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
 
                 boolean foundLegacyLogin = false;
                 boolean foundModernLogin = false;
+                boolean canonicalV113Login = false;
                 List<byte[]> normalizedSubs = new ArrayList<>(subPackets.size());
 
                 for (byte[] sub : subPackets) {
@@ -153,7 +168,32 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                             normalizedSubs.add(sniff.canonicalV113LoginPacket());
                             continue;
                         } else {
-                            foundModernLogin = true;
+                            // Login canonico 1.1 (113): Nukkit-MOT habla ese protocolo de forma
+                            // nativa (el login NO se reescribe). Se registra la sesion para
+                            // extender a 113 el mismo reemplazo de skins del PlayerListPacket
+                            // que translatePlayerListOutbound aplica a 41-109: putSkin degrada a
+                            // Steve cualquier skin != 8192B en v113 (BinaryStream.java:510-516)
+                            // y el AddPlayerPacket v113 no lleva skin (AddPlayerPacket.java:64-74).
+                            String canonicalV113User = trySniffCanonicalV113Username(sub);
+                            if (canonicalV113User != null) {
+                                canonicalV113Login = true;
+                                state = registry.registerOrUpdate(
+                                        ctx.channel().id(),
+                                        ctx.channel().remoteAddress(),
+                                        LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL,
+                                        canonicalV113User
+                                );
+                                logger.info(
+                                        Category.NEGOTIATION,
+                                        String.format(
+                                                "Cliente canonico 1.1 (113) registrado para reemplazo de skins: jugador=%s ip=%s",
+                                                state.getUsername(),
+                                                state.getRemoteAddress()
+                                        )
+                                );
+                            } else {
+                                foundModernLogin = true;
+                            }
                         }
                     }
                     normalizedSubs.add(sub);
@@ -170,6 +210,10 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                         if (config.isDetachModernClients() && ctx.pipeline().get(HANDLER_NAME) != null) {
                             ctx.pipeline().remove(this);
                         }
+                    } else if (canonicalV113Login) {
+                        // Login 1.1 nativo ya registrado arriba: el lote original se reenvia
+                        // intacto (sin normalizar) y el handler PERMANECE instalado para el
+                        // parche de skins saliente. Sin detach ni bypass moderno.
                     } else if (rakNetVersion <= 7) {
                         logger.warn(
                                 Category.NEGOTIATION,
@@ -313,6 +357,13 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
         LegacySessionState state = registry.getByChannel(ctx.channel().id());
         if (state == null || state.isModernDetached() || !buf.isReadable()) {
             ctx.write(msg, promise);
+            return;
+        }
+
+        // Sesion canonica 1.1 (113): solo reemplazo de skins del PlayerListPacket saliente;
+        // todo lo demas viaja intacto (buffer original reenviado sin releer si no hay parche).
+        if (state.getProtocol() == LegacyProtocol.PROTOCOL_113) {
+            writeCanonicalV113Outbound(ctx, msg, buf, promise, state);
             return;
         }
 
@@ -524,16 +575,389 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
         }
     }
 
+    /**
+     * Sesion canonica 1.1 (113): el lote 0xfe saliente se descomprime solo para buscar
+     * PlayerListPacket (0x3f); si alguna entrada ADD necesita restaurar la skin real cacheada
+     * (la que BinaryStream.putSkin de Nukkit-MOT degrada a Steve por ser != 8192B en v113,
+     * BinaryStream.java:510-516), se parchea ese sub-paquete con el MISMO metodo de reemplazo
+     * de 41-112 (patchPlayerListSkinsV113: resolucion cache-primero +
+     * LegacyContentMapper.normalizeSkinData + cache de SessionProtocolRegistry) y el lote se
+     * re-codifica con el framing v113 nativo (BatchCodec.encodeRakNetBatchBody:
+     * zlib(uvarint(len)+sub), identico al que RakNetPlayerSession.sendPacket escribe para
+     * protocolos < v1_20_60).
+     *
+     * <p>Si ningun sub-paquete cambia (lo habitual: el PlayerList solo viaja al entrar/salir
+     * jugadores) o el lote no es interpretable (p. ej. sesion cifrada con encryptionCipher !=
+     * null, framing inesperado o datos corruptos), el buffer ORIGINAL se reenvia intacto
+     * (zero-copy, comportamiento previo a esta extension).
+     */
+    private void writeCanonicalV113Outbound(
+            ChannelHandlerContext ctx,
+            Object msg,
+            ByteBuf buf,
+            ChannelPromise promise,
+            LegacySessionState state
+    ) throws Exception {
+        int readerIdx = buf.readerIndex();
+        if (buf.readableBytes() <= 1 || buf.getUnsignedByte(readerIdx) != 0xfe) {
+            ctx.write(msg, promise);
+            return;
+        }
+        byte[] compressedV113 = new byte[buf.readableBytes() - 1];
+        buf.getBytes(readerIdx + 1, compressedV113);
+
+        byte[] patchedBody = null;
+        long startNanos = System.nanoTime();
+        try {
+            byte[] rawV113 = BatchCodec.inflateZlibOrRaw(
+                    compressedV113, 0, compressedV113.length, config.getMaxBatchBytes()
+            );
+            List<byte[]> v113Subs = BatchCodec.unpackSubPackets(rawV113, false);
+            List<byte[]> patchedSubs = null;
+            for (int i = 0; i < v113Subs.size(); i++) {
+                byte[] sub = v113Subs.get(i);
+                if (sub != null && sub.length > 2
+                        && (sub[0] & 0xFF) == (ProtocolInfo_v113.PLAYER_LIST_PACKET & 0xFF)) {
+                    byte[] patched = patchPlayerListSkinsV113(sub, registry);
+                    if (patched != sub) {
+                        if (patchedSubs == null) {
+                            patchedSubs = new ArrayList<>(v113Subs);
+                        }
+                        patchedSubs.set(i, patched);
+                    }
+                }
+            }
+            if (patchedSubs != null) {
+                patchedBody = BatchCodec.encodeRakNetBatchBody(
+                        LegacyProtocol.PROTOCOL_113, patchedSubs, config.getCompressionLevel()
+                );
+                metrics.recordOutboundTranslated(System.nanoTime() - startNanos);
+                logger.debug(
+                        Category.PACKET,
+                        String.format(
+                                "OUT skins 113 [%s] PlayerList con skin real restaurada (%d sub-paquetes)",
+                                state.getUsername(), patchedSubs.size()
+                        )
+                );
+            }
+        } catch (Throwable unpatchable) {
+            // Fail-safe: lote no interpretable (sesion cifrada, framing inesperado, datos
+            // corruptos); el buffer original viaja intacto igual que antes de esta extension.
+            logger.debug(
+                    Category.PACKET,
+                    "Lote 113 saliente sin parche de skins (" + state.getUsername() + "): "
+                            + unpatchable.getClass().getSimpleName()
+            );
+        }
+
+        if (patchedBody == null) {
+            ctx.write(msg, promise);
+            return;
+        }
+        ReferenceCountUtil.release(buf);
+        ByteBuf outBuf = ctx.alloc().buffer(1 + patchedBody.length);
+        outBuf.writeByte(0xfe);
+        outBuf.writeBytes(patchedBody);
+        ctx.write(outBuf, promise);
+    }
+
+    /**
+     * Detecta el username de un LoginPacket v113 canonico (1.1) SIN reescribirlo: el nucleo
+     * Nukkit-MOT habla ese protocolo de forma nativa y el paquete se reenvia intacto. Solo se
+     * usa para registrar la sesion en SessionProtocolRegistry y extender a 113 el mismo
+     * metodo de reemplazo de skins del PlayerListPacket que ya existe para 41-112.
+     *
+     * <p>Estructura verificada contra Nukkit-MOT (LoginPacket.decode:55-69 y
+     * PacketTranslator.tryNormalizeLogin:71-113): pid 0x01 + protocolo intBE 113 +
+     * gameEdition byte (90..129) + byteArray de cadena de conexion (uvarint len + bytes).
+     * La extraccion del displayName replica de forma compacta la del privado
+     * PacketTranslator.extractDisplayName (cadena -> payload base64url del JWT ->
+     * "displayName").
+     *
+     * @return el displayName de la cadena, o null si el paquete no es un login canonico 113
+     *         (los legados 41-112 siguen por PacketTranslator.tryNormalizeLogin; los > 113
+     *         siguen siendo "modern bypassed" sin registro, como hasta ahora).
+     */
+    public static String trySniffCanonicalV113Username(byte[] rawPacket) {
+        if (rawPacket == null || rawPacket.length < 6) {
+            return null;
+        }
+        if ((rawPacket[0] & 0xFF) != (ProtocolInfo_v113.LOGIN_PACKET & 0xFF)) {
+            return null;
+        }
+        try {
+            LegacyStream in = LegacyStream.reader(rawPacket, 1, rawPacket.length - 1);
+            int proto = in.readIntBE();
+            if (proto == 0 && in.remaining() >= 4) {
+                in.position(in.position() - 2);
+                proto = in.readIntBE();
+            }
+            if (proto != LegacyProtocol.CANONICAL_NUKKIT_PROTOCOL) {
+                return null;
+            }
+            if (in.remaining() > 0) {
+                in.readByte(); // gameEdition en 90..129
+            }
+            if (in.remaining() <= 0) {
+                return null;
+            }
+            byte[] connectionPayload = in.readByteArray(LegacyProtocol.PROTOCOL_113);
+            return extractCanonicalV113DisplayName(connectionPayload);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Extension a las sesiones nativas 113 (1.1) del mismo metodo de reemplazo de skins que
+     * PacketTranslator.translatePlayerListOutbound aplica a 41-109: BinaryStream.putSkin de
+     * Nukkit-MOT degrada a Steve cualquier skin != 8192B para protocolos &lt; v1_2_13
+     * (BinaryStream.java:510-516), y como el AddPlayerPacket v113 no lleva skin
+     * (AddPlayerPacket.java:64-74), el cliente 1.1 solo conoce la skin degradada del
+     * PlayerListPacket. Este metodo restaura la skin real cacheada (misma resolucion
+     * cache-primero de resolveRealPlayerSkin + mismo LegacyContentMapper.normalizeSkinData
+     * que usan 41-112) parcheando unicamente los bytes de skinId/skinData/geometryName de
+     * cada entrada ADD; uuid, eid, nombre, geometryData y xboxUserId se copian del paquete
+     * original sin releer.
+     *
+     * <p>Formato v113 verificado en Nukkit-MOT PlayerListPacket.encode:66-99 (rama
+     * protocol &lt; v1_2_0): type byte + count uvarint + por entrada ADD: uuid LE,
+     * entityId varint (DataPacket.putEntityUniqueId v113: uvarint sin zigzag), name,
+     * skinId, skinData bytearray, geometryName, geometryData, xboxUserId.
+     *
+     * @return la MISMA referencia del array si no hay nada que parchar o si el paquete no se
+     *         puede parsear con seguridad (fail-safe: viaja intacto); un nuevo array solo
+     *         cuando al menos una skin fue restaurada.
+     */
+    public static byte[] patchPlayerListSkinsV113(byte[] v113SubPacket, SessionProtocolRegistry registry) {
+        if (v113SubPacket == null
+                || v113SubPacket.length < 3
+                || (v113SubPacket[0] & 0xFF) != (ProtocolInfo_v113.PLAYER_LIST_PACKET & 0xFF)) {
+            return v113SubPacket;
+        }
+        try {
+            LegacyStream in = LegacyStream.reader(v113SubPacket, 1, v113SubPacket.length - 1);
+            int type = in.readByte();
+            if (type != 0) { // solo TYPE_ADD lleva skin (PlayerListPacket TYPE_ADD=0)
+                return v113SubPacket;
+            }
+            int count = in.readUnsignedVarInt();
+            if (count <= 0 || count > 512) {
+                return v113SubPacket;
+            }
+            int headerEnd = in.position();
+            List<byte[]> pieces = new ArrayList<>(count * 2 + 1);
+            pieces.add(java.util.Arrays.copyOfRange(v113SubPacket, 0, headerEnd));
+            boolean patchedAny = false;
+            for (int i = 0; i < count; i++) {
+                int entryStart = in.position();
+                if (in.remaining() < 16) { // uuid de 16 bytes minimo por entrada
+                    return v113SubPacket;
+                }
+                UUID uuid = in.readUUID();
+                in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113); // eid: solo avanza el cursor, sus bytes se preservan
+                String name = in.readString(LegacyProtocol.PROTOCOL_113);
+                int prefixEnd = in.position(); // fin de uuid+eid+name (sin releer)
+                String skinId = in.readString(LegacyProtocol.PROTOCOL_113);
+                byte[] rawSkin = in.readByteArray(LegacyProtocol.PROTOCOL_113);
+                String geometryName = in.remaining() > 0 ? in.readString(LegacyProtocol.PROTOCOL_113) : null;
+                int suffixStart = in.position(); // tras geometryName: geometryData + xboxUserId intactos
+                if (in.remaining() > 0) {
+                    in.readString(LegacyProtocol.PROTOCOL_113); // geometryData
+                }
+                if (in.remaining() > 0) {
+                    in.readString(LegacyProtocol.PROTOCOL_113); // xboxUserId
+                }
+                int entryEnd = in.position();
+
+                boolean slim = skinId != null && skinId.toLowerCase(java.util.Locale.ROOT).contains("slim");
+                SkinSnapshot snap = resolveRealPlayerSkinV113(uuid, name, registry);
+                boolean patchEntry = geometryName != null
+                        && snap != null
+                        && snap.skinData() != null
+                        && snap.skinData().length > 0
+                        && (!java.util.Arrays.equals(snap.skinData(), rawSkin) || snap.slim() != slim);
+                if (!patchEntry) {
+                    pieces.add(java.util.Arrays.copyOfRange(v113SubPacket, entryStart, entryEnd));
+                    continue;
+                }
+                byte[] safeSkin = LegacyContentMapper.normalizeSkinData(snap.skinData(), LegacyProtocol.PROTOCOL_113);
+                LegacyStream entry = LegacyStream.writer(entryEnd - entryStart + safeSkin.length + 64);
+                // uuid + eid + name byte-identicos al original
+                entry.writeBytes(java.util.Arrays.copyOfRange(v113SubPacket, entryStart, prefixEnd));
+                // mismo convenio de skinId de era que translatePlayerListOutbound (PacketTranslator.java:3201)
+                entry.writeString(LegacyProtocol.PROTOCOL_113, snap.slim() ? "Standard_CustomSlim" : "Standard_Custom");
+                entry.writeByteArray(LegacyProtocol.PROTOCOL_113, safeSkin);
+                // mismo geometryName que BinaryStream.putSkin escribe para skins reales (BinaryStream.java:527)
+                entry.writeString(
+                        LegacyProtocol.PROTOCOL_113,
+                        snap.slim() ? "geometry.humanoid.customSlim" : "geometry.humanoid.custom"
+                );
+                // geometryData + xboxUserId byte-identicos al original
+                entry.writeBytes(java.util.Arrays.copyOfRange(v113SubPacket, suffixStart, entryEnd));
+                pieces.add(entry.toByteArray());
+                patchedAny = true;
+            }
+            if (in.remaining() > 0) { // cola defensiva: preservar bytes sobrantes sin interpretar
+                pieces.add(java.util.Arrays.copyOfRange(v113SubPacket, in.position(), v113SubPacket.length));
+            }
+            if (!patchedAny) {
+                return v113SubPacket;
+            }
+            int total = 0;
+            for (byte[] piece : pieces) {
+                total += piece.length;
+            }
+            byte[] out = new byte[total];
+            int offset = 0;
+            for (byte[] piece : pieces) {
+                System.arraycopy(piece, 0, out, offset, piece.length);
+                offset += piece.length;
+            }
+            return out;
+        } catch (RuntimeException unparseable) {
+            return v113SubPacket; // fail-safe: sin parcheo, el paquete viaja intacto
+        }
+    }
+
+    /**
+     * Resolucion de la skin real con la misma semantica que el metodo privado
+     * PacketTranslator.resolveRealPlayerSkin (PacketTranslator.java:3218-3247): cache de
+     * SessionProtocolRegistry por uuid/nombre primero y jugador en linea despues
+     * (Server.getInstance().getOnlinePlayers()/getPlayerExact).
+     */
+    private static SkinSnapshot resolveRealPlayerSkinV113(UUID uuid, String name, SessionProtocolRegistry registry) {
+        if (registry != null) {
+            SkinSnapshot cached = registry.getSkin(uuid, name);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        try {
+            Server server = Server.getInstance();
+            if (server != null) {
+                Player target = null;
+                if (uuid != null) {
+                    target = server.getOnlinePlayers().get(uuid);
+                }
+                if (target == null && name != null && !name.isBlank()) {
+                    target = server.getPlayerExact(name);
+                }
+                if (target != null && target.getSkin() != null) {
+                    Skin skin = target.getSkin();
+                    if (skin.getSkinData() != null && skin.getSkinData().data != null && skin.getSkinData().data.length > 0) {
+                        boolean slim = skin.getSkinId() != null
+                                && skin.getSkinId().toLowerCase(java.util.Locale.ROOT).contains("slim");
+                        return new SkinSnapshot(skin.getSkinId(), skin.getSkinData().data, slim);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * Extraccion compacta del displayName de la cadena de conexion de un login 113,
+     * equivalente al privado PacketTranslator.extractDisplayName: cadena JSON directa o
+     * intLE(chainLen)+cadena, y dentro de cada token tipo JWT decodifica el payload
+     * base64url buscando "displayName".
+     */
+    private static String extractCanonicalV113DisplayName(byte[] connectionPayload) {
+        try {
+            if (connectionPayload == null || connectionPayload.length == 0) {
+                return null;
+            }
+            String candidateJson;
+            if (connectionPayload[0] == '{') {
+                candidateJson = new String(connectionPayload, StandardCharsets.UTF_8);
+            } else {
+                LegacyStream stream = LegacyStream.reader(connectionPayload);
+                int chainJsonLen = stream.readIntLE();
+                if (chainJsonLen > 0 && chainJsonLen <= stream.remaining()) {
+                    candidateJson = new String(stream.readBytes(chainJsonLen), StandardCharsets.UTF_8);
+                } else {
+                    return null;
+                }
+            }
+            String direct = findDisplayNameInJson(candidateJson);
+            if (direct != null) {
+                return direct;
+            }
+            int idx = 0;
+            while (idx < candidateJson.length()) {
+                int q1 = candidateJson.indexOf('"', idx);
+                if (q1 < 0) {
+                    break;
+                }
+                int q2 = candidateJson.indexOf('"', q1 + 1);
+                if (q2 < 0) {
+                    break;
+                }
+                String token = candidateJson.substring(q1 + 1, q2);
+                int dot1 = token.indexOf('.');
+                if (dot1 > 0) {
+                    int dot2 = token.indexOf('.', dot1 + 1);
+                    if (dot2 > dot1 + 1) {
+                        try {
+                            String decoded = new String(
+                                    java.util.Base64.getUrlDecoder().decode(token.substring(dot1 + 1, dot2)),
+                                    StandardCharsets.UTF_8
+                            );
+                            String found = findDisplayNameInJson(decoded);
+                            if (found != null) {
+                                return found;
+                            }
+                        } catch (IllegalArgumentException ignored) {
+                            // segmento no base64url: continuar con el siguiente token
+                        }
+                    }
+                }
+                idx = q2 + 1;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** Busca "displayName":"valor" (mismo parser literal que PacketTranslator.extractDisplayNameFromJson). */
+    private static String findDisplayNameInJson(String json) {
+        int marker = json.indexOf("\"displayName\"");
+        if (marker < 0) {
+            return null;
+        }
+        int colon = json.indexOf(':', marker);
+        if (colon < 0) {
+            return null;
+        }
+        int q1 = json.indexOf('"', colon + 1);
+        int q2 = json.indexOf('"', q1 + 1);
+        if (q1 >= 0 && q2 > q1) {
+            return json.substring(q1 + 1, q2);
+        }
+        return null;
+    }
+
     @Override
     public void channelInactive(ChannelHandlerContext ctx) throws Exception {
         LegacySessionState removed = registry.removeByChannel(ctx.channel().id());
         if (removed != null) {
-            metrics.onLegacySessionClosed();
-            logger.info(
-                    Category.CONNECTION,
-                    String.format("Sesion legada cerrada: %s (%s, proto=%d)",
-                            removed.getUsername(), removed.getRemoteAddress(), removed.getRawProtocol())
-            );
+            // La sesion canonica 113 nunca conto como "legada" en onLegacySessionOpened
+            // (solo registro para skins), asi que tampoco descuenta al cerrarse.
+            if (removed.getProtocol() == LegacyProtocol.PROTOCOL_113) {
+                logger.info(
+                        Category.CONNECTION,
+                        String.format("Sesion canonica 1.1 (113) cerrada: %s (%s)",
+                                removed.getUsername(), removed.getRemoteAddress())
+                );
+            } else {
+                metrics.onLegacySessionClosed();
+                logger.info(
+                        Category.CONNECTION,
+                        String.format("Sesion legada cerrada: %s (%s, proto=%d)",
+                                removed.getUsername(), removed.getRemoteAddress(), removed.getRawProtocol())
+                );
+            }
         }
         ctx.fireChannelInactive();
     }
