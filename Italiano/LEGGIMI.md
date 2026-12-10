@@ -67,10 +67,12 @@ target/CraftsmineNKM-1.0.0.jar
 - Ottimizzato principalmente per MCPE `0.14.x` e `0.15.10` (Protocollo `84`) in ambienti minigiochi e mondi Overworld.
 - Si consiglia di limitare l'accesso alle dimensioni moderne (come il Nether aggiornato) o di utilizzare regole di rigenerazione rapida ([Fast Respawn](https://cloudburstmc.org/resources/fastrespawn.261/)) per garantire la massima stabilità sui dispositivi con risorse limitate.
 
-## Funzionalità che Causano Crash (Note)
-- Creazione di una mappa nella `0.15.x` (possibile problema a monte di `Nukkit-MOT`).
-- Dimensioni esterne alla dimensione principale (End, Nether).
+## Cause note di arresti anomali
+- Creazione di un mondo nella versione `0.14.x`.
+- Dimensioni diverse da quella principale (End, Nether).
+- Occasionalmente, all'avvio del gioco in modalità Creativa nella versione `0.14.x`.
 
-## Bug e Funzionalità Mancanti
-- **Nella `0.15.x`:** Salute e fame non si sincronizzano correttamente.
-- **Nella `0.14.x`:** L'animazione di danno su sé stessi non viene mostrata al giocatore locale quando subisce danni (funziona sugli altri giocatori), il movimento fallisce occasionalmente all'ingresso (`1/2` volte) e in casi molto rari (`~1/300`) i giocatori scompaiono.
+
+## Bug e funzionalità mancanti
+- **Nelle versioni `0.15.x/0.14.x`:** Le entità addomesticate non vengono visualizzate.
+- **Nella versione `0.14.x`:** A volte il movimento non funziona correttamente all'ingresso nel mondo (si verifica circa nel 50% dei casi).
