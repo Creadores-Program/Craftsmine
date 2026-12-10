@@ -542,6 +542,18 @@ public final class LegacyStream {
             writeVarInt(aux);
         }
         byte[] nbt = slot.nbt();
+        if (protocol == LegacyProtocol.PROTOCOL_113) {
+            // Los slots que fluyen hacia el nucleo v113 provienen de clientes legados (41-112) y
+            // pueden traer el map_uuid de la era como StringTag (formato 0.14.x/0.15.x; el outbound
+            // lo escribe asi, Nukkit-Retro ItemMap.java:36). El nucleo v113 exige LongTag
+            // (ItemMap.getMapId -> CompoundTag.getLong, CompoundTag.java:304): sin esta inversa el
+            // ItemMap vivo queda envenenado y MapInfoRequestPacket lanza ClassCastException
+            // (MapInfoRequestProcessor L36/L43/L53). Misma regla que MySoft al decodificar < 130
+            // (NetworkBinaryStream.php L339-340). La normalizacion es copia: nunca reescribe el item
+            // del servidor, solo los bytes del slot en el wire hacia el nucleo.
+            LegacySlot normalized = slot.normalizedForCanonical();
+            nbt = normalized.nbt();
+        }
         if (nbt != null && nbt.length > 0) {
             writeShortLE(nbt.length);
             writeBytes(nbt);
@@ -710,5 +722,22 @@ public final class LegacyStream {
 
     public record LegacySlot(int id, int meta, int count, byte[] nbt, String[] canPlaceOn, String[] canDestroy) {
         public static final LegacySlot AIR = new LegacySlot(0, 0, 0, new byte[0], new String[0], new String[0]);
+
+        /**
+         * Normaliza el NBT de un slot decodificado desde un cliente legado (41-112) hacia el
+         * canonico v113. Aplica la misma regla que MySoft al decodificar slots (NetworkBinaryStream.php
+         * L339-340, protocolos < 130): un mapa (id 358) con map_uuid como StringTag de la era se
+         * convierte a LongTag. Sin esta inversa, el nucleo v113 reconstituye ItemMap con el tag vivo
+         * en formato 0.14.x y CompoundTag.getLong("map_uuid") (CompoundTag.java:304) lanza
+         * ClassCastException al manejar MapInfoRequestPacket (MapInfoRequestProcessor L36/L43/L53 ->
+         * ItemMap.getMapId -> L88 getLong). Idempotente: no toca nada si ya es LongTag.
+         */
+        public LegacySlot normalizedForCanonical() {
+            if (id != 358 || nbt == null || nbt.length == 0) {
+                return this;
+            }
+            byte[] fixed = LegacyNbtConverter.normalizeMapUuidToLong(nbt);
+            return fixed == nbt ? this : new LegacySlot(id, meta, count, fixed, canPlaceOn, canDestroy);
+        }
     }
 }

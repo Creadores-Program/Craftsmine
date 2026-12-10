@@ -8,6 +8,7 @@ import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -1020,6 +1021,7 @@ public final class PacketTranslator {
         int zigId = 0;
         int zigAux = 0;
         int slotSize;
+        byte[] normalizedNbt = null;
         if (id <= 0) {
             slotSize = 1;
         } else {
@@ -1027,7 +1029,12 @@ public final class PacketTranslator {
             int encodedMeta = meta < 0 ? 0x7FFF : (meta & 0x7FFF);
             int aux = (encodedMeta << 8) | (count & 0xFF);
             zigAux = (aux << 1) ^ (aux >> 31);
-            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLen;
+            // Normalizar ANTES de dimensionar: StringTag->LongTag cambia la longitud del NBT,
+            // y el prefijo len (2B) y el tamanio total deben quedar coherentes.
+            normalizedNbt = nbtLen > 0
+                    ? LegacyNbtConverter.normalizeMapUuidToLong(Arrays.copyOfRange(payload, nbtOff, nbtOff + nbtLen))
+                    : new byte[0];
+            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + normalizedNbt.length;
         }
 
         int totalLen = 1 + unsignedVarLongSize(eid) + slotSize + 3;
@@ -1040,11 +1047,11 @@ public final class PacketTranslator {
         } else {
             p = writeUnsignedVarIntTo(out, p, zigId);
             p = writeUnsignedVarIntTo(out, p, zigAux);
-            out[p++] = (byte) (nbtLen & 0xFF);
-            out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
-            if (nbtLen > 0) {
-                System.arraycopy(payload, nbtOff, out, p, nbtLen);
-                p += nbtLen;
+            out[p++] = (byte) (normalizedNbt.length & 0xFF);
+            out[p++] = (byte) ((normalizedNbt.length >>> 8) & 0xFF);
+            if (normalizedNbt.length > 0) {
+                System.arraycopy(normalizedNbt, 0, out, p, normalizedNbt.length);
+                p += normalizedNbt.length;
             }
             out[p++] = 0; // canPlaceOn count
             out[p++] = 0; // canDestroy count
@@ -1150,7 +1157,21 @@ public final class PacketTranslator {
             }
         }
 
-        byte[] out = new byte[totalLen];
+        // Normalizar ANTES de escribir: StringTag->LongTag cambia la longitud del NBT y el
+        // tamanio del buffer se calculo con nbtLens crudos. Redimensionar si crece/decrece.
+        byte[][] normalizedNbts = new byte[4][];
+        for (int i = 0; i < 4; i++) {
+            normalizedNbts[i] = nbtLens[i] > 0
+                    ? LegacyNbtConverter.normalizeMapUuidToLong(Arrays.copyOfRange(payload, nbtOffs[i], nbtOffs[i] + nbtLens[i]))
+                    : new byte[0];
+        }
+        int writeLen = totalLen;
+        for (int i = 0; i < 4; i++) {
+            if (slotIds[i] > 0) {
+                writeLen += normalizedNbts[i].length - nbtLens[i];
+            }
+        }
+        byte[] out = new byte[writeLen];
         int p = 0;
         out[p++] = ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET;
         p = writeUnsignedVarLongTo(out, p, eid);
@@ -1164,12 +1185,12 @@ public final class PacketTranslator {
                 int zigAux = (aux << 1) ^ (aux >> 31);
                 p = writeUnsignedVarIntTo(out, p, zigId);
                 p = writeUnsignedVarIntTo(out, p, zigAux);
-                int nbtLen = nbtLens[i];
-                out[p++] = (byte) (nbtLen & 0xFF);
-                out[p++] = (byte) ((nbtLen >>> 8) & 0xFF);
-                if (nbtLen > 0) {
-                    System.arraycopy(payload, nbtOffs[i], out, p, nbtLen);
-                    p += nbtLen;
+                byte[] slotNbt = normalizedNbts[i];
+                out[p++] = (byte) (slotNbt.length & 0xFF);
+                out[p++] = (byte) ((slotNbt.length >>> 8) & 0xFF);
+                if (slotNbt.length > 0) {
+                    System.arraycopy(slotNbt, 0, out, p, slotNbt.length);
+                    p += slotNbt.length;
                 }
                 out[p++] = 0; // canPlaceOn count
                 out[p++] = 0; // canDestroy count
@@ -3271,61 +3292,133 @@ public final class PacketTranslator {
         if (legacyId == PacketIdMapper.UNMAPPED) {
             return OutboundResult.drop(false);
         }
-        if (!dst.isBefore90()) {
-            LegacyStream in = LegacyStream.reader(payload);
-            long mapId = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
-            LegacyStream out = LegacyStream.writer(payload.length + 4);
-            out.writeByte(legacyId & 0xFF);
-            out.writeEntityUniqueId(dst, mapId);
-            in.copyRemainingTo(out);
+        // 113 (nativo) no se traduce: LegacyPipelineHandler.java:94-97 excluye esas sesiones antes
+        // de llegar aqui; se garantiza reenvio byte-identico si el metodo se invocara con 113.
+        if (dst == LegacyProtocol.PROTOCOL_113) {
+            LegacyStream out = LegacyStream.writer(payload.length + 1);
+            out.writeByte(ProtocolInfo_v113.CLIENTBOUND_MAP_ITEM_DATA_PACKET & 0xFF);
+            out.writeBytes(payload);
             return OutboundResult.forward(out.toByteArray());
         }
-        // En 0.15.x ClientboundMapItemData usa ints BE y longBE; traducir cabecera segura
+        boolean before90 = dst.isBefore90();
+        /*
+         * Entrada v113 = Nukkit-MOT ClientboundMapItemDataPacket.java encode() (rama protocol < v1_26_40):
+         * L56   putEntityUniqueId(mapId) -> VarLong zigzag; L152 putUnsignedVarInt(update);
+         * L153  putByte(dimensionId) [siempre presente en 113, NO existe en 41-134];
+         * L162  si 0x08: uVarInt n + n x putEntityUniqueId;
+         * L168  si (0x08|0x02|0x04): putByte(scale);
+         * L172  si 0x04: uVarInt trackedN + {LInt type + BlockVector3(zigzag)|EntityUniqueId} [solo >=135
+         *       en destino], uVarInt decN + {icono byte, rotacion byte, x byte, z byte, putString, uVarInt ARGB};
+         * L196  si 0x02: putVarInt w,h,x,z (zigzag) + uVarInt colorCount [solo >=135 en destino] + colores uVarInt (ABGR).
+         *
+         * Salida legada (MySoft ClientboundMapItemDataPacket.php):
+         * - 41-84 (<90): mapId LongBE (NetworkBinaryStream.php:1084-1090 putEntityUniqueId <90 = LongBE);
+         *       type IntBE sin bit 0x08 (bloque eids inexistente <90, MySoft L183-187/L210-217);
+         *       escala solo si (0x02|0x04) (MySoft L105-112: <140 excluye 0x08);
+         *       decoraciones IntBE count + {IntBE weird (icono<<4|rot&0xF) (L256), x byte, z byte,
+         *       ShortString label (L264 + NetworkBinaryStream L102-105), LInt ARGB (L269)};
+         *       textura IntBE w,h,x,z (L280-284) + LInt ABGR por color (L296) SIN count (L287-289).
+         *       LInt(ABGR) = bytes R,G,B,A = RGBA crudo de Multiversion-014 legacy p70/p84 L67-76.
+         * - 90-112: mapId VarLong; type uVarInt (bit 0x08 valido con eids); escala solo si (0x02|0x04);
+         *       decoraciones uVarInt count + {VarInt weird (L254), x byte, z byte, String, LInt ARGB};
+         *       textura VarInt w,h,x,z + uVarInt ABGR por color SIN count.
+         */
         LegacyStream in = LegacyStream.reader(payload);
-        long mapId = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
-        int flags = in.readUnsignedVarInt();
-        LegacyStream out = LegacyStream.writer(payload.length + 32);
+        LegacyStream out = LegacyStream.writer(payload.length + 16);
         out.writeByte(legacyId & 0xFF);
-        out.writeLongBE(mapId);
-        out.writeIntBE(flags);
-        if ((flags & 0x08) != 0) { // eids
+        long mapId = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        if (before90) {
+            out.writeLongBE(mapId);
+        } else {
+            out.writeEntityUniqueId(dst, mapId);
+        }
+        int update = in.readUnsignedVarInt();
+        in.readByte(); // dimensionId del 113: 41-134 no lo esperan (MySoft L200-202: solo >=135) -> descartar
+        int legacyUpdate = before90 ? (update & ~0x08) : update;
+        if (before90) {
+            out.writeIntBE(legacyUpdate);
+        } else {
+            out.writeUnsignedVarInt(legacyUpdate);
+        }
+        if ((update & 0x08) != 0) {
             int eidCount = in.readUnsignedVarInt();
-            out.writeIntBE(eidCount);
+            if (!before90) {
+                out.writeUnsignedVarInt(eidCount);
+            }
             for (int i = 0; i < eidCount && in.remaining() > 0; i++) {
-                out.writeLongBE(in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113));
+                long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+                if (!before90) {
+                    out.writeEntityUniqueId(dst, eid);
+                }
             }
         }
-        if ((flags & (0x02 | 0x04)) != 0) {
-            out.writeByte(in.readByte()); // scale
+        if ((update & (0x08 | 0x02 | 0x04)) != 0) {
+            int scale = in.readByte();
+            if ((legacyUpdate & (0x02 | 0x04)) != 0) {
+                out.writeByte(scale);
+            }
         }
-        if ((flags & 0x04) != 0) {
+        if ((update & 0x04) != 0) {
+            // trackedEntities del 113: inexistente en 41-134 (MySoft L229-241: solo >=135) -> descartar
+            int trackedCount = in.readUnsignedVarInt();
+            for (int i = 0; i < trackedCount && in.remaining() > 0; i++) {
+                int type = in.readIntLE();
+                if (type == 1) { // TYPE_BLOCK: putBlockVector3 = VarInt x + uVarInt y + VarInt z (zigzag)
+                    in.readVarInt();
+                    in.readUnsignedVarInt();
+                    in.readVarInt();
+                } else {
+                    in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+                }
+            }
             int decCount = in.readUnsignedVarInt();
-            out.writeIntBE(decCount);
+            if (before90) {
+                out.writeIntBE(decCount);
+            } else {
+                out.writeUnsignedVarInt(decCount);
+            }
             for (int i = 0; i < decCount && in.remaining() > 0; i++) {
-                int weird = in.readVarInt();
-                int x = in.readByte();
-                int z = in.readByte();
+                int icon = in.readByte();
+                int rotation = in.readByte();
+                int xOffset = in.readByte();
+                int zOffset = in.readByte();
                 String label = in.readString(LegacyProtocol.PROTOCOL_113);
                 int argb = in.readUnsignedVarInt();
-                out.writeIntBE(weird);
-                out.writeByte(x);
-                out.writeByte(z);
-                out.writeString(dst, label);
-                out.writeIntLE(argb);
+                if (before90) {
+                    out.writeIntBE((icon << 4) | (rotation & 0x0F));
+                } else {
+                    out.writeVarInt((icon << 4) | (rotation & 0x0F));
+                }
+                out.writeByte(xOffset);
+                out.writeByte(zOffset);
+                out.writeString(dst, label); // LegacyStream: <90 ShortBE len, >=90 uVarInt len
+                out.writeIntLE(argb);        // ARGB LInt (<135, MySoft L145/L269)
             }
         }
-        if ((flags & 0x02) != 0 && in.remaining() >= 4) {
+        if ((update & 0x02) != 0 && in.remaining() > 0) {
             int w = in.readVarInt();
             int h = in.readVarInt();
             int xOff = in.readVarInt();
             int yOff = in.readVarInt();
-            out.writeIntBE(w);
-            out.writeIntBE(h);
-            out.writeIntBE(xOff);
-            out.writeIntBE(yOff);
-            int total = Math.max(0, w) * Math.max(0, h);
+            if (before90) {
+                out.writeIntBE(w);
+                out.writeIntBE(h);
+                out.writeIntBE(xOff);
+                out.writeIntBE(yOff);
+            } else {
+                out.writeVarInt(w);
+                out.writeVarInt(h);
+                out.writeVarInt(xOff);
+                out.writeVarInt(yOff);
+            }
+            int total = in.readUnsignedVarInt(); // count de colores: solo >=135 en destino -> descartar
             for (int i = 0; i < total && in.remaining() > 0; i++) {
-                out.writeIntLE(in.readUnsignedVarInt());
+                int color = in.readUnsignedVarInt(); // ABGR (Nukkit-MOT Utils.toABGR)
+                if (before90) {
+                    out.writeIntLE(color); // LInt ABGR = bytes R,G,B,A
+                } else {
+                    out.writeUnsignedVarInt(color);
+                }
             }
         }
         return OutboundResult.forward(out.toByteArray());

@@ -351,6 +351,43 @@ public final class LegacyNbtConverter {
     }
 
     /**
+     * Inversa exacta de la traduccion de salida map_uuid Long->String (L328-331 y
+     * sanitizeTileCompound ItemFrame L243-246): convierte map_uuid StringTag (formato de la era
+     * 0.14.x/0.15.x, Nukkit-Retro ItemMap.java:36 putString) de vuelta a LongTag antes de que el
+     * slot llegue al nucleo v113. Sin esta normalizacion, el ItemMap vivo queda con StringTag y
+     * CompoundTag.getLong("map_uuid") (CompoundTag.java:304) lanza ClassCastException al manejar
+     * MapInfoRequestPacket. Misma regla que MySoft al decodificar slots < 130
+     * (NetworkBinaryStream.php L339-340). Idempotente: devuelve la referencia original si el NBT
+     * ya es canonico (no contiene un StringTag map_uuid); devuelve new byte[0] identico si no hay NBT.
+     */
+    public static byte[] normalizeMapUuidToLong(byte[] littleEndianNbt) {
+        if (littleEndianNbt == null || littleEndianNbt.length == 0) {
+            return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
+        }
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(littleEndianNbt)) {
+            Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, false);
+            if (!(parsed instanceof CompoundTag compound)) {
+                return littleEndianNbt;
+            }
+            if (!(compound.get("map_uuid") instanceof StringTag mapUuidStr)) {
+                return littleEndianNbt;
+            }
+            long value;
+            try {
+                value = Long.parseLong(mapUuidStr.data.trim());
+            } catch (NumberFormatException nfe) {
+                return littleEndianNbt;
+            }
+            CompoundTag copy = compound.copy();
+            copy.remove("map_uuid");
+            copy.putLong("map_uuid", value);
+            return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException | RuntimeException e) {
+            return littleEndianNbt;
+        }
+    }
+
+    /**
      * Transcodifica directamente un CompoundTag raiz entre formato network y little-endian sin usar NBTIO.
      */
     public static boolean transcodeRootTag(
