@@ -73,5 +73,5 @@ target/CraftsmineNKM-1.0.0.jar
 - Algunas veces al abrir creativo en `0.14.x`.
 
 ## Bugs y Características Faltantes
-- **En `0.15.x`:** No se ve reflejado Entidades domesticadas.
+- **En `0.15.x/0.14.x`:** No se ve reflejado Entidades domesticadas.
 - **En `0.14.x`:** El movimiento falla ocasionalmente al entrar (`1/2` veces).
