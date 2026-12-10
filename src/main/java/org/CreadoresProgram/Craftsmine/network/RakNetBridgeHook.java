@@ -10,6 +10,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelPipeline;
 
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
@@ -89,11 +90,12 @@ public final class RakNetBridgeHook {
                 serverChannel.config().setOption(RakChannelOption.RAK_SUPPORTED_PROTOCOLS, versions);
                 logger.info(
                         Category.SYSTEM,
-                        "RakNet " + label + " habilitado para versiones "
-                                + (config.isEnableRakNetV6() ? "{6, 7, 8, 9, 10, 11} (soporte 0.14.0+)" : "{7, 8, 9, 10, 11} (soporte 0.15.0+)")
+                        config.isEnableRakNetV6()
+                                ? CraftsmineLang.tr("raknet.enabled.v6v7", label)
+                                : CraftsmineLang.tr("raknet.enabled.v7", label)
                 );
             } catch (Throwable t) {
-                logger.warn(Category.SYSTEM, "No se pudo actualizar RAK_SUPPORTED_PROTOCOLS en " + label + ": " + t.getMessage());
+                logger.warn(Category.SYSTEM, CraftsmineLang.tr("raknet.option.error", label, t.getMessage()));
             }
         }
 
@@ -185,7 +187,7 @@ public final class RakNetBridgeHook {
                 }
             }
         } catch (Throwable t) {
-            logger.debug(Category.SYSTEM, "Inspeccion de sesiones previas omitida: " + t.getMessage());
+            logger.debug(Category.SYSTEM, CraftsmineLang.tr("raknet.sessions.inspect.skip", t.getMessage()));
         }
     }
 
@@ -232,8 +234,7 @@ public final class RakNetBridgeHook {
         }
         logger.debug(
                 Category.CONNECTION,
-                "Pipeline CraftsmineNKM inyectado en " + child.remoteAddress()
-                        + " (RakNet v" + rakVersion + ", timeout=" + config.getSessionTimeoutMs() + "ms)"
+                CraftsmineLang.tr("raknet.pipeline.injected", child.remoteAddress(), rakVersion, config.getSessionTimeoutMs())
         );
         return true;
     }

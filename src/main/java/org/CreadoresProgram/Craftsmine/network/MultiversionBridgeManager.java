@@ -10,6 +10,7 @@ import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 import cn.nukkit.scheduler.TaskHandler;
 
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
@@ -55,8 +56,8 @@ public final class MultiversionBridgeManager {
         this.hookedInterfaces = rakNetHook.install(server);
         logger.info(
                 Category.SYSTEM,
-                String.format(
-                        "Puente Multiversion activo: rango configurado=%d..%d | interfaces RakNet enganchadas=%d | base canonica=%d (%s)",
+                CraftsmineLang.tr(
+                        "bridge.active",
                         config.getMinProtocol(),
                         config.getMaxProtocol(),
                         hookedInterfaces,
@@ -76,10 +77,13 @@ public final class MultiversionBridgeManager {
         int supportedCount = ProtocolInfo.SUPPORTED_PROTOCOLS.size();
         logger.debug(
                 Category.SYSTEM,
-                "Nukkit-MOT Multiversion API verificada: PacketPool v1_1_0="
-                        + (basePool != null ? "OK" : "NULL")
-                        + " | Protocolos nativos en Nukkit-MOT=" + supportedCount
-                        + " (desde " + ProtocolInfo.v1_1_0 + " hasta " + ProtocolInfo.CURRENT_PROTOCOL + ")"
+                CraftsmineLang.tr(
+                        "bridge.api.verify",
+                        basePool != null ? CraftsmineLang.tr("bridge.api.ok") : CraftsmineLang.tr("bridge.api.null"),
+                        supportedCount,
+                        ProtocolInfo.v1_1_0,
+                        ProtocolInfo.CURRENT_PROTOCOL
+                )
         );
     }
 
@@ -100,7 +104,7 @@ public final class MultiversionBridgeManager {
         network.registerPacket(GameVersion.V1_1_0, ProtocolInfo_v113.MOB_EFFECT_PACKET, MobEffectPacket.class);
         logger.info(
                 Category.SYSTEM,
-                "MobEffectPacket registrado en PacketPool v1_1_0 (pid 0x1d): efectos visibles para clientes 80-113"
+                CraftsmineLang.tr("bridge.mobeffect.registered")
         );
     }
 

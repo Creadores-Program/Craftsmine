@@ -2,58 +2,69 @@
 # CraftsmineNKM - Nukkit-MOT Legacy Multiversion Bridge (Protocol 41 -> 113)
 # ==============================================================================
 
-# Activa o desactiva el modo Debug en tiempo real para monitoreo detallado de paquetes,
-# chunks, negociacion RakNet 6/7/8 y tiempos de traduccion.
+# Enables or disables real-time Debug mode for detailed monitoring of packets,
+# chunks, RakNet 6/7/8 negotiation, and translation timings.
 debug: false
 
+# Language for console messages and /craftsmine command responses.
+# Available values: es (Spanish), en (English), zh_CN (Simplified Chinese;
+# also accepts zh-cn / zh_cn), ru (Russian), pt (Portuguese), it (Italian), fr (French).
+# Naming convention: ISO language code and, when a region applies, language_REGION
+# with an underscore (zh_CN), matching Nukkit-MOT's LangCode enum.
+# If the configured language does not exist or a key is missing, en (English) is used
+# as a fallback, and ultimately the literal key. Files are read directly from
+# lang/*.yml packaged inside the jar on every message (no in-memory cache).
+# Changes take effect on startup or after running /craftsmine reload.
+language: "en"
+
 protocols:
-  # Protocolo minimo permitido (41 = MCPE 0.14.0 beta, 70 = 0.14.3, 80 = 0.15.0 alpha)
+  # Minimum allowed protocol (41 = MCPE 0.14.0 beta, 70 = 0.14.3, 80 = 0.15.0 alpha)
   min-protocol: 41
-  # Protocolo puente maximo gestionado por CraftsmineNKM (113 = MCPE 1.1.0-1.1.7)
-  # Los protocolos >= 114 continuan directo por el nucleo Multiversion de Nukkit-MOT.
+  # Maximum bridge protocol handled by CraftsmineNKM (113 = MCPE 1.1.0-1.1.7)
+  # Protocols with a value of 114 or higher pass straight through Nukkit-MOT's Multiversion core.
   max-protocol: 113
-  # Habilita RakNet Protocol 6 en RakNetInterface para aceptar clientes 0.14.0 - 0.14.3
+  # Enables RakNet Protocol 6 in RakNetInterface to accept 0.14.0 - 0.14.3 clients
   enable-raknet-v6: true
-  # Habilita RakNet Protocol 7 en RakNetInterface para aceptar clientes 0.15.0 - 0.15.10
+  # Enables RakNet Protocol 7 in RakNetInterface to accept 0.15.0 - 0.15.10 clients
   enable-raknet-v7: true
-  # Omite ResourcePacksInfo/ResourcePackStack en clientes < 90 (0.15.x no los soporta)
+  # Skips ResourcePacksInfo/ResourcePackStack for clients below protocol 90 (0.15.x does not support them)
   auto-bypass-resource-packs-015: true
-  # Evita desconectar clientes ante paquetes modernos sin equivalente en 0.15.x-1.0.x
+  # Prevents disconnecting clients on modern packets with no equivalent in 0.15.x-1.0.x
   suppress-unknown-packets: true
 
 logging:
-  # Sistema de logs detallado para monitoreo en tiempo real
+  # Detailed logging system for real-time monitoring
   enabled: true
-  # Registra conexiones, desconexiones y deteccion de version de cliente
+  # Logs connections, disconnections, and client version detection
   log-connections: true
-  # Registra handshake RakNet (v7/v8) y reescritura de LoginPacket
+  # Logs RakNet handshake (v7/v8) and LoginPacket rewriting
   log-protocol-negotiation: true
-  # Registra cada paquete traducido (requiere debug: true para flujo por paquete)
+  # Logs each translated packet (requires debug: true for per-packet flow)
   log-packet-translation: true
-  # Registra conversion de chunks de 1.1.0 (XZY) a 0.15.x/0.16.x (columnas)
+  # Logs chunk conversion from 1.1.0 (XZY) to 0.15.x/0.16.x (columns)
   log-chunk-conversion: true
-  # Registra paquetes suprimidos o no soportados por clientes antiguos
+  # Logs packets dropped or unsupported by older clients
   log-dropped-packets: true
-  # Emite resumen periodico de rendimiento y estabilidad en consola/archivo
-  log-performance-metrics: true
-  # Guarda los logs en un archivo dedicado dentro de plugins/CraftsmineNKM/logs/
-  file-logging: true
+  # Emits periodic performance and stability summaries to console/file
+  log-performance-metrics: false
+  # Saves logs to a dedicated file inside plugins/CraftsmineNKM/logs/
+  file-logging: false
   log-file: "logs/craftsmine-realtime.log"
-  # Lineas retenidas en memoria para consulta inmediata con /craftsmine logs
+  # Lines kept in memory for quick inspection with /craftsmine logs
   max-buffer-lines: 500
-  # Intervalo en segundos entre reportes de metricas (0 para desactivar reporte periodico)
+  # Interval in seconds between metric reports (0 to disable periodic reporting)
   metrics-interval-seconds: 60
 
 performance:
-  # Nivel de compresion zlib para lotes salientes hacia clientes 80-112 (1-9)
+  # Zlib compression level for outgoing batches to protocols 80-112 (1-9)
   compression-level: 6
-  # Limite maximo de bytes por lote entrante para proteger la estabilidad del servidor
+  # Maximum byte size per incoming batch to protect server stability
   max-batch-bytes: 4194304
-  # Desacopla inmediatamente el handler Netty para clientes >= 113 (cero latencia extra)
+  # Immediately detaches the Netty handler for clients at protocol 113 or higher (zero extra latency)
   detach-modern-clients: true
-  # Tamano inicial de buffers reutilizables por hilo Netty
+  # Initial size of reusable buffers per Netty thread
   initial-buffer-bytes: 8192
-  # Tiempo maximo sin datagramas RakNet antes de desconectar por Time out (ms, minimo 10000)
+  # Maximum time without RakNet datagrams before timing out and disconnecting (ms, minimum 10000)
   session-timeout-ms: 30000
-  # Canales de ordenamiento RakNet permitidos en sesiones hijas (0.15.x usa hasta 32)
+  # RakNet ordering channels allowed on child sessions (0.15.x uses up to 32)
   ordering-channels: 32

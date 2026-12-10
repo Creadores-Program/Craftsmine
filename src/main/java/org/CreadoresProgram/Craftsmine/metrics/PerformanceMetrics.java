@@ -1,5 +1,7 @@
 package org.CreadoresProgram.Craftsmine.metrics;
 
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
+
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -77,8 +79,8 @@ public final class PerformanceMetrics {
             double averageTranslationMicros
     ) {
         public String formatSummary() {
-            return String.format(
-                    "Sesiones legadas activas=%d | Total conexiones=%d | Bypass modernos=%d | In=%d | Out=%d | Chunks=%d | Omitidos=%d | Latencia promedio=%.2fus",
+            return CraftsmineLang.tr(
+                    "metrics.summary",
                     activeLegacySessions,
                     totalLegacyConnections,
                     modernBypassedSessions,
@@ -86,7 +88,7 @@ public final class PerformanceMetrics {
                     outboundPacketsTranslated,
                     chunksConverted,
                     droppedPackets,
-                    averageTranslationMicros
+                    String.format("%.2f", averageTranslationMicros)
             );
         }
     }

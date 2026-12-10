@@ -10,6 +10,7 @@ import java.util.Locale;
 
 import org.CreadoresProgram.Craftsmine.CraftsmineNKMPlugin;
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
@@ -38,7 +39,7 @@ public final class CraftsmineCommand extends Command {
     ) {
         super(
                 "craftsmine",
-                "Administracion y monitoreo en tiempo real de CraftsmineNKM",
+                CraftsmineLang.tr("command.description"),
                 "/craftsmine <status|debug <on|off>|reload|logs [n]|protocols|sessions>",
                 new String[]{"cmnkm", "nkm"}
         );
@@ -64,11 +65,17 @@ public final class CraftsmineCommand extends Command {
         switch (sub) {
             case "status" -> {
                 PerformanceMetrics.Snapshot snap = metrics.snapshot();
-                sender.sendMessage(TextFormat.GOLD + "=== CraftsmineNKM v" + plugin.getDescription().getVersion() + " ===");
-                sender.sendMessage(TextFormat.GRAY + "Rango puente: " + TextFormat.GREEN + config.getMinProtocol() + " - " + config.getMaxProtocol()
-                        + TextFormat.GRAY + " | Debug: " + (config.isDebug() ? TextFormat.GREEN + "ON" : TextFormat.RED + "OFF")
-                        + TextFormat.GRAY + " | RakNet v6: " + (config.isEnableRakNetV6() ? TextFormat.GREEN + "ON" : TextFormat.RED + "OFF")
-                        + TextFormat.GRAY + " | RakNet v7: " + (config.isEnableRakNetV7() ? TextFormat.GREEN + "ON" : TextFormat.RED + "OFF"));
+                sender.sendMessage(TextFormat.GOLD + CraftsmineLang.tr("cmd.status.header", plugin.getDescription().getVersion()));
+                sender.sendMessage(TextFormat.GRAY + CraftsmineLang.tr(
+                        "cmd.status.line",
+                        TextFormat.GREEN + String.valueOf(config.getMinProtocol()) + " - " + config.getMaxProtocol() + TextFormat.GRAY,
+                        config.isDebug() ? TextFormat.GREEN + CraftsmineLang.tr("common.on") + TextFormat.GRAY
+                                : TextFormat.RED + CraftsmineLang.tr("common.off") + TextFormat.GRAY,
+                        config.isEnableRakNetV6() ? TextFormat.GREEN + CraftsmineLang.tr("common.on") + TextFormat.GRAY
+                                : TextFormat.RED + CraftsmineLang.tr("common.off") + TextFormat.GRAY,
+                        config.isEnableRakNetV7() ? TextFormat.GREEN + CraftsmineLang.tr("common.on") + TextFormat.GRAY
+                                : TextFormat.RED + CraftsmineLang.tr("common.off") + TextFormat.GRAY
+                ));
                 sender.sendMessage(TextFormat.AQUA + snap.formatSummary());
             }
             case "debug" -> {
@@ -76,16 +83,26 @@ public final class CraftsmineCommand extends Command {
                         ? ("on".equalsIgnoreCase(args[1]) || "true".equalsIgnoreCase(args[1]))
                         : !config.isDebug();
                 config.setDebug(next);
-                logger.info(Category.SYSTEM, "Modo debug actualizado via comando a: " + next);
-                sender.sendMessage(TextFormat.GREEN + "[CraftsmineNKM] Debug en config.yml ahora esta "
-                        + (next ? TextFormat.BOLD + "ACTIVADO" : TextFormat.RED + "DESACTIVADO"));
+                logger.info(Category.SYSTEM, CraftsmineLang.tr("cmd.debug.console", next));
+                sender.sendMessage(TextFormat.GREEN + CraftsmineLang.tr(
+                        "cmd.debug.sender",
+                        next ? TextFormat.BOLD + CraftsmineLang.tr("common.enabled")
+                                : TextFormat.RED + CraftsmineLang.tr("common.disabled")
+                ));
             }
             case "reload" -> {
                 config.reload();
                 logger.reopenFileWriter();
                 plugin.getBridgeManager().scheduleMetricsTask();
-                logger.info(Category.SYSTEM, "Configuracion y logger recargados desde config.yml (debug=" + config.isDebug() + ")");
-                sender.sendMessage(TextFormat.GREEN + "[CraftsmineNKM] config.yml y sistema de logs recargados.");
+                setDescription(CraftsmineLang.tr("command.description"));
+                if (!CraftsmineLang.isLanguageAvailable()) {
+                    logger.warn(
+                            Category.SYSTEM,
+                            CraftsmineLang.tr("system.lang.missing", CraftsmineLang.getLanguage(), CraftsmineLang.FALLBACK_LANGUAGE)
+                    );
+                }
+                logger.info(Category.SYSTEM, CraftsmineLang.tr("cmd.reload.console", config.isDebug()));
+                sender.sendMessage(TextFormat.GREEN + CraftsmineLang.tr("cmd.reload.sender"));
             }
             case "logs" -> {
                 int limit = 15;
@@ -96,9 +113,9 @@ public final class CraftsmineCommand extends Command {
                     }
                 }
                 List<String> lines = logger.getRecentLines(limit);
-                sender.sendMessage(TextFormat.GOLD + "=== Ultimos " + lines.size() + " logs CraftsmineNKM ===");
+                sender.sendMessage(TextFormat.GOLD + CraftsmineLang.tr("cmd.logs.header", lines.size()));
                 if (lines.isEmpty()) {
-                    sender.sendMessage(TextFormat.GRAY + "(Sin eventos registrados aun)");
+                    sender.sendMessage(TextFormat.GRAY + CraftsmineLang.tr("cmd.logs.empty"));
                 } else {
                     for (String line : lines) {
                         sender.sendMessage(TextFormat.WHITE + line);
@@ -106,21 +123,27 @@ public final class CraftsmineCommand extends Command {
                 }
             }
             case "protocols" -> {
-                sender.sendMessage(TextFormat.GOLD + "=== Protocolos soportados por CraftsmineNKM (41 - 113) ===");
+                sender.sendMessage(TextFormat.GOLD + CraftsmineLang.tr("cmd.protocols.header"));
                 for (LegacyProtocol lp : LegacyProtocol.all()) {
-                    sender.sendMessage(TextFormat.GREEN + "p" + lp.getProtocol() + TextFormat.GRAY + " -> MCPE "
-                            + lp.getMcVersion() + " | RakNet v" + lp.getRakNetVersion() + " | " + lp.getFamily().name());
+                    sender.sendMessage(TextFormat.GREEN + "p" + lp.getProtocol() + TextFormat.GRAY + " "
+                            + CraftsmineLang.tr(
+                                    "cmd.protocols.line",
+                                    lp.getMcVersion(), lp.getRakNetVersion(), lp.getFamily().name()
+                            ));
                 }
             }
             case "sessions" -> {
                 Collection<LegacySessionState> sessions = registry.getActiveSessions();
-                sender.sendMessage(TextFormat.GOLD + "=== Sesiones legadas activas (" + sessions.size() + ") ===");
+                sender.sendMessage(TextFormat.GOLD + CraftsmineLang.tr("cmd.sessions.header", sessions.size()));
                 if (sessions.isEmpty()) {
-                    sender.sendMessage(TextFormat.GRAY + "No hay clientes legados (41-112) conectados.");
+                    sender.sendMessage(TextFormat.GRAY + CraftsmineLang.tr("cmd.sessions.empty"));
                 } else {
                     for (LegacySessionState s : sessions) {
-                        sender.sendMessage(TextFormat.AQUA + s.getUsername() + TextFormat.GRAY + " | proto=" + s.getRawProtocol()
-                                + " (" + s.getProtocol().getMcVersion() + ") | ip=" + s.getRemoteAddress());
+                        sender.sendMessage(TextFormat.AQUA + s.getUsername() + TextFormat.GRAY + " "
+                                + CraftsmineLang.tr(
+                                        "cmd.sessions.line",
+                                        s.getRawProtocol(), s.getProtocol().getMcVersion(), s.getRemoteAddress()
+                                ));
                     }
                 }
             }
@@ -130,12 +153,12 @@ public final class CraftsmineCommand extends Command {
     }
 
     private void sendHelp(CommandSender sender) {
-        sender.sendMessage(TextFormat.GOLD + "Comandos CraftsmineNKM:");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine status" + TextFormat.GRAY + " - Estado y metricas del puente");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine debug <on|off>" + TextFormat.GRAY + " - Activa/desactiva debug en config.yml");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine reload" + TextFormat.GRAY + " - Recarga config.yml y archivo de logs");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine logs [n]" + TextFormat.GRAY + " - Muestra ultimas N trazas en tiempo real");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine protocols" + TextFormat.GRAY + " - Lista completa 41..113");
-        sender.sendMessage(TextFormat.YELLOW + "/craftsmine sessions" + TextFormat.GRAY + " - Clientes legados conectados");
+        sender.sendMessage(TextFormat.GOLD + CraftsmineLang.tr("cmd.help.header"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine status" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.status"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine debug <on|off>" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.debug"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine reload" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.reload"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine logs [n]" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.logs"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine protocols" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.protocols"));
+        sender.sendMessage(TextFormat.YELLOW + "/craftsmine sessions" + TextFormat.GRAY + " - " + CraftsmineLang.tr("cmd.help.sessions"));
     }
 }

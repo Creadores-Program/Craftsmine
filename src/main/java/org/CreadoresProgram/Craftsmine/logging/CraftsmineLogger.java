@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentLinkedDeque;
 
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 
 public final class CraftsmineLogger {
 
@@ -62,7 +63,7 @@ public final class CraftsmineLogger {
             File target = new File(dataFolder, relPath);
             File parent = target.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                pluginLogger.warning("[CraftsmineNKM] No se pudo crear directorio de logs: " + parent.getAbsolutePath());
+                pluginLogger.warning("[CraftsmineNKM] " + CraftsmineLang.tr("logger.logdir.error", parent.getAbsolutePath()));
                 return;
             }
             try {
@@ -71,7 +72,7 @@ public final class CraftsmineLogger {
                 );
                 this.activeLogFilePath = target.getAbsolutePath();
             } catch (IOException e) {
-                pluginLogger.warning("[CraftsmineNKM] No se pudo abrir archivo de logs: " + e.getMessage());
+                pluginLogger.warning("[CraftsmineNKM] " + CraftsmineLang.tr("logger.logfile.error", e.getMessage()));
             }
         }
     }

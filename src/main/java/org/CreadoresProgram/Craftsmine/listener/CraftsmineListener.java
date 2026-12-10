@@ -21,6 +21,7 @@ import cn.nukkit.network.protocol.MapInfoRequestPacket;
 
 import java.util.Locale;
 
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry;
@@ -49,8 +50,8 @@ public final class CraftsmineListener implements Listener {
         if (state != null) {
             logger.info(
                     Category.CONNECTION,
-                    String.format(
-                            "Jugador legado conectado al mundo: %s | protocolo=%d (%s) | puente canonico=%d",
+                    CraftsmineLang.tr(
+                            "player.legacy.join",
                             player.getName(),
                             state.getRawProtocol(),
                             state.getProtocol().getMcVersion(),
@@ -60,7 +61,7 @@ public final class CraftsmineListener implements Listener {
         } else {
             logger.debug(
                     Category.CONNECTION,
-                    "Jugador moderno unido: " + player.getName() + " (proto=" + player.protocol + ")"
+                    CraftsmineLang.tr("player.modern.join", player.getName(), player.protocol)
             );
         }
     }
@@ -81,8 +82,8 @@ public final class CraftsmineListener implements Listener {
             long secs = Math.max(0L, (System.currentTimeMillis() - state.getConnectedAtMillis()) / 1000L);
             logger.info(
                     Category.CONNECTION,
-                    String.format(
-                            "Jugador legado desconectado: %s (proto=%d, sesion=%ds)",
+                    CraftsmineLang.tr(
+                            "player.legacy.quit",
                             player.getName(), state.getRawProtocol(), secs
                     )
             );
@@ -158,11 +159,7 @@ public final class CraftsmineListener implements Listener {
         if (cured > 0) {
             logger.info(
                     Category.PACKET,
-                    String.format(
-                            "Curados %d mapa(s) con map_uuid en formato legado (StringTag->LongTag) antes de procesar MapInfoRequestPacket de %s",
-                            cured,
-                            player.getName()
-                    )
+                    CraftsmineLang.tr("mapinfo.cured", cured, player.getName())
             );
         }
     }

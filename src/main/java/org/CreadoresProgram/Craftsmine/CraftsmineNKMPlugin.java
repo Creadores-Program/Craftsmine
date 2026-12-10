@@ -10,6 +10,7 @@ import org.CreadoresProgram.Craftsmine.api.CraftsmineAPI;
 import org.CreadoresProgram.Craftsmine.command.CraftsmineCommand;
 import org.CreadoresProgram.Craftsmine.config.CraftsmineConfig;
 import org.CreadoresProgram.Craftsmine.listener.CraftsmineListener;
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger;
 import org.CreadoresProgram.Craftsmine.logging.CraftsmineLogger.Category;
 import org.CreadoresProgram.Craftsmine.metrics.PerformanceMetrics;
@@ -37,7 +38,13 @@ public final class CraftsmineNKMPlugin extends PluginBase {
         this.sessionRegistry = new SessionProtocolRegistry();
         this.metrics = new PerformanceMetrics();
         new CraftsmineAPI(sessionRegistry, metrics);
-        craftsmineLogger.info(Category.SYSTEM, "CraftsmineNKM cargado (debug=" + craftsmineConfig.isDebug() + ")");
+        if (!CraftsmineLang.isLanguageAvailable()) {
+            craftsmineLogger.warn(
+                    Category.SYSTEM,
+                    CraftsmineLang.tr("system.lang.missing", CraftsmineLang.getLanguage(), CraftsmineLang.FALLBACK_LANGUAGE)
+            );
+        }
+        craftsmineLogger.info(Category.SYSTEM, CraftsmineLang.tr("system.loaded", craftsmineConfig.isDebug()));
     }
 
     @Override
@@ -65,7 +72,7 @@ public final class CraftsmineNKMPlugin extends PluginBase {
 
         craftsmineLogger.info(
                 Category.SYSTEM,
-                "CraftsmineNKM habilitado correctamente. Usa /craftsmine status para ver metricas en vivo."
+                CraftsmineLang.tr("system.enabled")
         );
     }
 
@@ -76,7 +83,7 @@ public final class CraftsmineNKMPlugin extends PluginBase {
         }
         CraftsmineAPI.clearInstance();
         if (craftsmineLogger != null) {
-            craftsmineLogger.info(Category.SYSTEM, "CraftsmineNKM deshabilitado limpiamente.");
+            craftsmineLogger.info(Category.SYSTEM, CraftsmineLang.tr("system.disabled"));
             craftsmineLogger.close();
         }
     }

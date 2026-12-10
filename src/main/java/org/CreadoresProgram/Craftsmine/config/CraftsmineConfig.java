@@ -3,11 +3,14 @@ package org.CreadoresProgram.Craftsmine.config;
 import cn.nukkit.plugin.PluginBase;
 import cn.nukkit.utils.Config;
 
+import org.CreadoresProgram.Craftsmine.lang.CraftsmineLang;
+
 public final class CraftsmineConfig {
 
     private final PluginBase plugin;
 
     private volatile boolean debug;
+    private volatile String language;
     private volatile int minProtocol;
     private volatile int maxProtocol;
     private volatile boolean enableRakNetV6;
@@ -45,6 +48,11 @@ public final class CraftsmineConfig {
         Config cfg = this.plugin.getConfig();
 
         this.debug = cfg.getBoolean("debug", false);
+
+        // Idioma de mensajes de consola/comandos: se normaliza y registra en CraftsmineLang
+        // (solo el codigo de idioma, nunca las traducciones, que se leen directo del jar).
+        this.language = cfg.getString("language", CraftsmineLang.DEFAULT_LANGUAGE);
+        CraftsmineLang.setLanguage(this.language);
 
         this.minProtocol = Math.max(41, cfg.getInt("protocols.min-protocol", 41));
         this.maxProtocol = Math.min(113, cfg.getInt("protocols.max-protocol", 113));
@@ -85,6 +93,10 @@ public final class CraftsmineConfig {
 
     public boolean isDebug() {
         return debug;
+    }
+
+    public String getLanguage() {
+        return language;
     }
 
     public int getMinProtocol() {
