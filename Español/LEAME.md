@@ -70,7 +70,7 @@ target/CraftsmineNKM-1.0.0.jar
 ## Características que causan Crash (Conocidas)
 - Crear un mapa en `0.14.x`.
 - Dimensiones ajenas a la dimensión principal (End, Nether).
-- Algunas veces al abrir creativo en `0.14.0`.
+- Algunas veces al abrir creativo en `0.14.x`.
 
 ## Bugs y Características Faltantes
 - **En `0.15.x`:** No se ve reflejado Entidades domesticadas.
