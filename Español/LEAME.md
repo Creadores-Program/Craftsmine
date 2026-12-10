@@ -68,9 +68,10 @@ target/CraftsmineNKM-1.0.0.jar
 - Se recomienda restringir el acceso a dimensiones modernas (como el Nether actualizado) o utilizar reglas de reaparición rápida ([Fast Respawn](https://cloudburstmc.org/resources/fastrespawn.261/)) para garantizar la máxima estabilidad en clientes de bajos recursos.
 
 ## Características que causan Crash (Conocidas)
-- Crear un mapa en `0.15.x` (posible fallo propio de `Nukkit-MOT`).
+- Crear un mapa en `0.14.x`.
 - Dimensiones ajenas a la dimensión principal (End, Nether).
+- Algunas veces al abrir creativo en `0.14.0`.
 
 ## Bugs y Características Faltantes
-- **En `0.15.x`:** Vida y comida no sincronizan correctamente.
-- **En `0.14.x`:** No se muestra la animación de golpe en el propio jugador al recibir daño (en otros jugadores sí funciona), el movimiento falla ocasionalmente al entrar (`1/2` veces) y en casos muy raros (`~1/300`) desaparecen jugadores.
+- **En `0.15.x`:** No se ve reflejado Entidades domesticadas.
+- **En `0.14.x`:** El movimiento falla ocasionalmente al entrar (`1/2` veces).
