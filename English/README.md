@@ -68,9 +68,10 @@ target/CraftsmineNKM-1.0.0.jar
 - Restricting access to modern dimensions (such as the updated Nether) or using fast respawn rules ([Fast Respawn](https://cloudburstmc.org/resources/fastrespawn.261/)) is recommended for maximum stability on low-end clients.
 
 ## Known Crash-Causing Features
-- Creating a map in `0.15.x` (possible upstream `Nukkit-MOT` issue).
+- Creating a map in `0.14.x`.
 - Dimensions outside the main dimension (End, Nether).
+- Sometimes when opening creative in `0.14.x`.
 
 ## Bugs and Missing Features
-- **In `0.15.x`:** Health and hunger do not sync properly.
-- **In `0.14.x`:** Self-hurt animation does not play on the local player when taking damage (works on other players), movement occasionally fails on join (`1/2` times), and in very rare cases (`~1/300`) players disappear.
+- **In `0.15.x/0.14.x`:** Domesticated entities are not reflected.
+- **In `0.14.x`:** Movement occasionally fails on join (`1/2` times).
