@@ -12,7 +12,6 @@ bridge.active: "Ponte Multiversion ativa: intervalo configurado={0}..{1} | inter
 bridge.api.verify: "API Multiversion do Nukkit-MOT verificada: PacketPool v1_1_0={0} | protocolos nativos no Nukkit-MOT={1} (de {2} até {3})"
 bridge.api.ok: "OK"
 bridge.api.null: "NULO"
-bridge.mobeffect.registered: "MobEffectPacket registrado no PacketPool v1_1_0 (pid 0x1d): efeitos visíveis para clientes 80-113"
 metrics.summary: "Sessões legadas ativas={0} | Total de conexões={1} | Modernos em bypass={2} | Entrada={3} | Saída={4} | Chunks={5} | Descartados={6} | Latência média={7}us"
 raknet.enabled.v6v7: "RakNet {0} habilitado para versões {6, 7, 8, 9, 10, 11} (suporte a 0.14.0+)"
 raknet.enabled.v7: "RakNet {0} habilitado para versões {7, 8, 9, 10, 11} (suporte a 0.15.0+)"
