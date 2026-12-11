@@ -12,7 +12,6 @@ bridge.active: "多版本桥接已启用:配置范围={0}..{1} | 已挂接 RakNe
 bridge.api.verify: "已验证 Nukkit-MOT 多版本 API:PacketPool v1_1_0={0} | Nukkit-MOT 原生协议数={1}(从 {2} 到 {3})"
 bridge.api.ok: "正常"
 bridge.api.null: "为空"
-bridge.mobeffect.registered: "MobEffectPacket 已注册到 PacketPool v1_1_0(pid 0x1d):80-113 客户端可见效果"
 metrics.summary: "活跃旧版会话={0} | 总连接数={1} | 现代客户端旁路={2} | 入站={3} | 出站={4} | 区块={5} | 已丢弃={6} | 平均延迟={7}us"
 raknet.enabled.v6v7: "RakNet {0} 已启用,支持版本 {6, 7, 8, 9, 10, 11}(支持 0.14.0+)"
 raknet.enabled.v7: "RakNet {0} 已启用,支持版本 {7, 8, 9, 10, 11}(支持 0.15.0+)"
