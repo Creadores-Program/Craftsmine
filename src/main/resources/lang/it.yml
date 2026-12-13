@@ -21,7 +21,6 @@ raknet.pipeline.injected: "Pipeline CraftsmineNKM iniettata su {0} (RakNet v{1},
 player.legacy.join: "Giocatore legacy connesso al mondo: {0} | protocollo={1} ({2}) | bridge canonico={3}"
 player.modern.join: "Giocatore moderno entrato: {0} (proto={1})"
 player.legacy.quit: "Giocatore legacy disconnesso: {0} (proto={1}, sessione={2}s)"
-mapinfo.cured: "Riparate {0} mappe con map_uuid in formato legacy (StringTag->LongTag) prima di elaborare il MapInfoRequestPacket di {1}"
 command.description: "Amministrazione e monitoraggio in tempo reale di CraftsmineNKM"
 cmd.status.header: "=== CraftsmineNKM v{0} ==="
 cmd.status.line: "Intervallo del bridge: {0} | Debug: {1} | RakNet v6: {2} | RakNet v7: {3}"

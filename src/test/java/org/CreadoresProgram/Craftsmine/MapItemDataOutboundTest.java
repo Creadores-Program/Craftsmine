@@ -13,11 +13,13 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 /**
  * Regresion del ClientboundMapItemDataPacket (datapacket de mapa) para 41-112.
  *
- * Entrada v113 tal como la produce Nukkit-MOT ClientboundMapItemDataPacket.encode()
- * (rama protocol < v1_26_40, incluye byte dimensionId en L153):
- * mapId VarLong zigzag + uVarInt update + byte dimensionId + [eids 0x08] +
- * [escala si (0x08|0x02|0x04)] + [0x04: trackedObjects + decoraciones modernas] +
- * [0x02: VarInt w/h/x/y + uVarInt count + colores uVarInt].
+ * Entrada v113 tal como la produce Nukkit-MOT ClientboundMapItemDataPacket.encode() rama legacy
+ * (protocol 113 < 2168), bytecode verificado del jar MOT-SNAPSHOT:
+ * mapId VarLong zigzag + uVarInt update [SIN dimensionId: solo >=137, bc 770-788] +
+ * [eids 0x08] + [escala si update&0x0E] + [0x04: trackedObjects + decoraciones] +
+ * [0x02: VarInt w/h/x/y + colores uVarInt toABGR hasta el fin del paquete (SIN count: solo >=137,
+ * bc 1156-1181)]. La respuesta tipica del nucleo (ItemMap.trySendImage) es update=0x02 con
+ * w=h=128, x=z=0, scale=0 y 16384 colores: exactamente el paquete que llega al traductor.
  *
  * Referencias de destino:
  * - 41-84 (<90): MySoft ClientboundMapItemDataPacket.php L85/L130-146/L195-199/L210-217/L243-247/
@@ -30,15 +32,14 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
  */
 class MapItemDataOutboundTest {
 
-    /** Constructor del paquete v113 con el layout exacto del encode() de Nukkit-MOT (P113). */
+    /** Constructor del paquete v113 con el layout exacto del encode() legacy de Nukkit-MOT (P113). */
     private static final class V113Map {
         final LegacyStream w = LegacyStream.writer(64);
 
-        V113Map(long mapId, int update, int dimensionId) {
+        V113Map(long mapId, int update) {
             w.writeByte(ProtocolInfo_v113.CLIENTBOUND_MAP_ITEM_DATA_PACKET & 0xFF);
-            w.writeVarLong(mapId); // putEntityUniqueId = putVarLong (BinaryStream.java:2536-2538)
-            w.writeUnsignedVarInt(update); // L152
-            w.writeByte(dimensionId); // L153: siempre presente en 113
+            w.writeVarLong(mapId); // putVarLong zigzag (bc 6-13)
+            w.writeUnsignedVarInt(update); // bc 764-767
         }
 
         byte[] packet() {
@@ -53,17 +54,17 @@ class MapItemDataOutboundTest {
         return res;
     }
 
-    /** Paquete tipico del nucleo (ItemMap.trySendImage): solo textura 128x128 + 3 colores ABGR. */
+    /** Paquete tipico del nucleo (ItemMap.trySendImage): solo textura 128x128 + 3 colores toABGR. */
     private byte[] textureOnlyV113() {
-        V113Map p = new V113Map(0x1234L, 0x02, 0);
-        p.w.writeByte(0); // scale (L168-170: presente con 0x02)
+        V113Map p = new V113Map(0x1234L, 0x02);
+        p.w.writeByte(0); // scale (bc 883-891: presente con update&0x0E)
         p.w.writeVarInt(128); // width
         p.w.writeVarInt(128); // height
         p.w.writeVarInt(0); // offsetX
         p.w.writeVarInt(0); // offsetZ
-        p.w.writeUnsignedVarInt(3); // colorCount (L203/L214)
-        p.w.writeUnsignedVarInt((int) 0xFF0000FFL); // ABGR alpha=FF, azul
-        p.w.writeUnsignedVarInt(0x7F408010); // ABGR arbitrario
+        // SIN count de colores (solo >=137): los 3 colores van seguidos hasta el fin del paquete
+        p.w.writeUnsignedVarInt((int) 0xFF0000FFL); // toABGR de alpha=FF, azul
+        p.w.writeUnsignedVarInt(0x7F408010); // toABGR arbitrario
         p.w.writeUnsignedVarInt(1);
         return p.packet();
     }
@@ -127,7 +128,7 @@ class MapItemDataOutboundTest {
     /** Paquete con eids + trackedObjects + decoraciones + textura: ejercita el descarte de secciones 113. */
     @Test
     void fullPacketDropsLegacyInexistentSectionsAndRepacksDecorations() {
-        V113Map p = new V113Map(77L, 0x02 | 0x04 | 0x08, 0);
+        V113Map p = new V113Map(77L, 0x02 | 0x04 | 0x08);
         p.w.writeUnsignedVarInt(2); // eids.length (L162-166)
         p.w.writeVarLong(9L);
         p.w.writeVarLong(-3L);
@@ -153,7 +154,7 @@ class MapItemDataOutboundTest {
         p.w.writeVarInt(1); // h
         p.w.writeVarInt(3); // offsetX
         p.w.writeVarInt(4); // offsetZ
-        p.w.writeUnsignedVarInt(1); // colorCount
+        // SIN count de colores (solo >=137): los colores van seguidos hasta el fin del paquete
         p.w.writeUnsignedVarInt(7);
         byte[] v113 = p.packet();
 
@@ -208,7 +209,7 @@ class MapItemDataOutboundTest {
     /** Solo eids (0x08): <90 debe quitar bit y byte de escala del 113; 90-112 conserva eids sin escala. */
     @Test
     void entitiesOnlyPacketStripsFlagOn014015AndScaleOnBothRanges() {
-        V113Map p = new V113Map(5L, 0x08, 0);
+        V113Map p = new V113Map(5L, 0x08);
         p.w.writeUnsignedVarInt(1);
         p.w.writeVarLong(11L);
         p.w.writeByte(3); // scale del 113 (presente por 0x08)

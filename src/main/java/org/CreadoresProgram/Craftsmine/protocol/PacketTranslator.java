@@ -1301,6 +1301,13 @@ public final class PacketTranslator {
     }
 
     private static byte[] translateMapInfoRequestInbound(byte[] payload, LegacyProtocol src) {
+        // Wire de la era (Nukkit-Retro MapInfoRequestPacket.decode): isBefore0160 -> getLong() = LongBE
+        // de 8 bytes; >=0160 -> getVarLong() zigzag, byte a byte identico al v113 canonico.
+        // Borde 90 (no 91): convencion de toda la base (familia V0_16 "VarInts iniciales" para 90,
+        // isBefore90 en cada traductor, MySoft NetworkBinaryStream L1075-1090). El request ya era
+        // correcto para 41-89 (LongBE->VarLong) y 91-112 (passthrough): el dano del mapa blanco NO
+        // estaba aqui sino en la respuesta (translateMapItemDataOutbound leia dimensionId y count de
+        // colores que MOT jamas escribe en 113, desalineando escala/w/h/colores).
         if (!src.isBefore90()) {
             return payload;
         }
@@ -3302,14 +3309,15 @@ public final class PacketTranslator {
         }
         boolean before90 = dst.isBefore90();
         /*
-         * Entrada v113 = Nukkit-MOT ClientboundMapItemDataPacket.java encode() (rama protocol < v1_26_40):
-         * L56   putEntityUniqueId(mapId) -> VarLong zigzag; L152 putUnsignedVarInt(update);
-         * L153  putByte(dimensionId) [siempre presente en 113, NO existe en 41-134];
-         * L162  si 0x08: uVarInt n + n x putEntityUniqueId;
-         * L168  si (0x08|0x02|0x04): putByte(scale);
-         * L172  si 0x04: uVarInt trackedN + {LInt type + BlockVector3(zigzag)|EntityUniqueId} [solo >=135
-         *       en destino], uVarInt decN + {icono byte, rotacion byte, x byte, z byte, putString, uVarInt ARGB};
-         * L196  si 0x02: putVarInt w,h,x,z (zigzag) + uVarInt colorCount [solo >=135 en destino] + colores uVarInt (ABGR).
+         * Entrada v113 = Nukkit-MOT ClientboundMapItemDataPacket.encode() rama legacy (protocol < 2168),
+         * bytecode verificado del jar MOT-SNAPSHOT: putVarLong(mapId) zigzag + uVarInt(update);
+         * dimensionId SOLO con protocol >= 137 (bc 770-788): EN 113 NO EXISTE EN EL WIRE;
+         * si update&0x08: uVarInt n + n x putEntityUniqueId(VarLong zigzag);
+         * si update&0x0E: putByte(scale) (bc 876-891);
+         * si update&0x04: uVarInt trackedN + {LInt type + BlockVector3(VarInt,uVarInt,VarInt)|EntityUniqueId}
+         *       + uVarInt decN + {icono byte, rotacion byte, x byte, z byte, putString, uVarInt color.getRGB()};
+         * si update&0x02: putVarInt w,h,x,z (zigzag) + colores uVarInt toABGR(image.getRGB) hasta el fin
+         *       del paquete: el count SOLO se escribe con protocol >= 137 (bc 1156-1181/1247-1267), EN 113 NO EXISTE.
          *
          * Salida legada (MySoft ClientboundMapItemDataPacket.php):
          * - 41-84 (<90): mapId LongBE (NetworkBinaryStream.php:1084-1090 putEntityUniqueId <90 = LongBE);
@@ -3333,7 +3341,9 @@ public final class PacketTranslator {
             out.writeEntityUniqueId(dst, mapId);
         }
         int update = in.readUnsignedVarInt();
-        in.readByte(); // dimensionId del 113: 41-134 no lo esperan (MySoft L200-202: solo >=135) -> descartar
+        // dimensionId y count de colores NO existen en el wire v113: MOT encode() solo los escribe
+        // con protocol >= 137 (bytecode 770-788 y 1156-1181/1247-1267). Para 113 el layout real es:
+        // mapId VarLong | uVarInt update | [eids si 0x08] | [scale si update&0x0E] | [0x04] | [0x02: w,h,x,z + colores].
         int legacyUpdate = before90 ? (update & ~0x08) : update;
         if (before90) {
             out.writeIntBE(legacyUpdate);
@@ -3411,8 +3421,9 @@ public final class PacketTranslator {
                 out.writeVarInt(xOff);
                 out.writeVarInt(yOff);
             }
-            int total = in.readUnsignedVarInt(); // count de colores: solo >=135 en destino -> descartar
-            for (int i = 0; i < total && in.remaining() > 0; i++) {
+            // Sin count en el wire v113 (MOT solo lo escribe con protocol >= 137): tras los offsets,
+            // el resto del payload ES el arreglo de colores (w*h uVarInt toABGR) -> consumirlos todos.
+            while (in.remaining() > 0) {
                 int color = in.readUnsignedVarInt(); // ABGR (Nukkit-MOT Utils.toABGR)
                 if (before90) {
                     out.writeIntLE(color); // LInt ABGR = bytes R,G,B,A
