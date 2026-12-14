@@ -460,6 +460,16 @@ public final class LegacyContentMapper {
         if (id == 403 && creativeMode && nbt != null && nbt.length > 0 && (safeNbt == null || safeNbt.length == 0)) {
             return null; // libro encantado cuyo encantamiento no existe en la version destino
         }
+        // Mapa lleno (358) hacia 0.14/0.15: quitar "Colors" (PNG del cache servidor). El cliente
+        // de la era no lo lee del item (solo map_uuid, libminecraftpe.so MapItem::getMapId
+        // 0x0051DA21; el mapa se pinta desde MapItemSavedData que llega por el datapacket) y el
+        // servidor vanilla nunca lo envio. Evita que el slot crezca a ~10-40KB cuando el mapa ya
+        // tiene imagen renderizada: el eco del MobEquipment inbound re-serializa el NBT con
+        // writeUserData (longitud como short CON SIGNO, ldrsh en 0x00519CE6) y al cruzar 32767
+        // el prefijo LShort se vuelve negativo. Ver LegacyNbtConverter.stripMapColors.
+        if (id == 358 && dst.isBefore90() && safeNbt != null && safeNbt.length > 0) {
+            safeNbt = LegacyNbtConverter.stripMapColors(safeNbt);
+        }
 
         return new LegacyStream.LegacySlot(id, meta, count, safeNbt, canPlace, canDestroy);
     }

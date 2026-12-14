@@ -982,7 +982,12 @@ public final class PacketTranslator {
             }
             meta = (short) (((payload[11] & 0xFF) << 8) | (payload[12] & 0xFF));
             int rawNbtLen = (payload[13] & 0xFF) | ((payload[14] & 0xFF) << 8);
-            if (rawNbtLen >= 0 && rawNbtLen < 32767 && 15 + rawNbtLen + 2 <= len) {
+            // El cliente 0.14.3 lee la longitud del NBT del slot como UNSIGNED (uxth en
+            // Item::readUserData, libminecraftpe.so 0x00519776): acepta hasta 65535. El
+            // limite historico de 32767 descartaba NBTs validos de 32767..65535 (p.ej. el
+            // eco de un mapa con imagen antes del strip de Colors) dejando el item sin
+            // map_uuid hacia el nucleo.
+            if (rawNbtLen <= 0xFFFF && 15 + rawNbtLen + 2 <= len) {
                 nbtOff = 15;
                 nbtLen = rawNbtLen;
                 invSlot = payload[15 + nbtLen] & 0xFF;
@@ -3319,18 +3324,33 @@ public final class PacketTranslator {
          * si update&0x02: putVarInt w,h,x,z (zigzag) + colores uVarInt toABGR(image.getRGB) hasta el fin
          *       del paquete: el count SOLO se escribe con protocol >= 137 (bc 1156-1181/1247-1267), EN 113 NO EXISTE.
          *
-         * Salida legada (MySoft ClientboundMapItemDataPacket.php):
-         * - 41-84 (<90): mapId LongBE (NetworkBinaryStream.php:1084-1090 putEntityUniqueId <90 = LongBE);
+         * Salida 41-70 (familia V0_14, cliente 0.14.x REAL): ingenieria inversa de libminecraftpe.so
+         * MCPE 0.14.3, ClientboundMapItemDataPacket::write @ 0x0045A861 / read @ 0x0047468D:
+         * - mapId LongBE; updateType IntBE CON bit 0x08 (lista de ids de mapas, rama write 0x0045A960 /
+         *   read 0x00474750). MySoft lo creia inexistente <90, pero el binario de la era lo define y usa
+         *   (ctor parcial 0x0048C13D con la cadena hasParentMap()).
+         * - lista de ids: [1 byte numMapIds = 1 + padres] y SOLO si numMapIds*8 > 15 (quirk cmp #0xF,
+         *   bls @ 0x0045A986) los ids[1..] como LongBE; ids[0] es el mapId que ya viajo en la cabecera.
+         * - escala solo si updateType & 6 (un packet solo-de-ids NO lleva escala).
+         * - decoraciones: uint32 BE count + {halfword BE de 2 bytes (img&0xF)<<4 | rot&0xF (empaquetado
+         *   0x0045AB02, lectura simetrica UBFX 0x0047490C), x int8, y int8, uint16 BE len + label UTF-8}
+         *   SIN color por decoracion (MapDecoration de la era no tiene color, 0x00612119).
+         * - textura: IntBE w,h,offsetX,offsetY + width*height x uint32 ARGB little-endian EN BRUTO
+         *   (WriteBits directo sobre el vector sin swap: pixel 0xFF7FB238 -> bytes 38 b2 7f ff).
+         *
+         * Salida 80-84 (MySoft ClientboundMapItemDataPacket.php):
+         * - mapId LongBE (NetworkBinaryStream.php:1084-1090 putEntityUniqueId <90 = LongBE);
          *       type IntBE sin bit 0x08 (bloque eids inexistente <90, MySoft L183-187/L210-217);
          *       escala solo si (0x02|0x04) (MySoft L105-112: <140 excluye 0x08);
          *       decoraciones IntBE count + {IntBE weird (icono<<4|rot&0xF) (L256), x byte, z byte,
          *       ShortString label (L264 + NetworkBinaryStream L102-105), LInt ARGB (L269)};
          *       textura IntBE w,h,x,z (L280-284) + LInt ABGR por color (L296) SIN count (L287-289).
-         *       LInt(ABGR) = bytes R,G,B,A = RGBA crudo de Multiversion-014 legacy p70/p84 L67-76.
+         *       LInt(ABGR) = bytes R,G,B,A = RGBA crudo de Multiversion-014 legacy p84 L67-76.
          * - 90-112: mapId VarLong; type uVarInt (bit 0x08 valido con eids); escala solo si (0x02|0x04);
          *       decoraciones uVarInt count + {VarInt weird (L254), x byte, z byte, String, LInt ARGB};
          *       textura VarInt w,h,x,z + uVarInt ABGR por color SIN count.
          */
+        boolean before80 = dst.isBefore80(); // 41-70: familia V0_14 (0.14.0-0.14.3), formato del binario de era
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(payload.length + 16);
         out.writeByte(legacyId & 0xFF);
@@ -3344,7 +3364,8 @@ public final class PacketTranslator {
         // dimensionId y count de colores NO existen en el wire v113: MOT encode() solo los escribe
         // con protocol >= 137 (bytecode 770-788 y 1156-1181/1247-1267). Para 113 el layout real es:
         // mapId VarLong | uVarInt update | [eids si 0x08] | [scale si update&0x0E] | [0x04] | [0x02: w,h,x,z + colores].
-        int legacyUpdate = before90 ? (update & ~0x08) : update;
+        // 41-70: el 0.14.3 real SI soporta el bit 0x08 (lista de ids); 80-84 lo descarta como antes.
+        int legacyUpdate = before90 && !before80 ? (update & ~0x08) : update;
         if (before90) {
             out.writeIntBE(legacyUpdate);
         } else {
@@ -3352,13 +3373,36 @@ public final class PacketTranslator {
         }
         if ((update & 0x08) != 0) {
             int eidCount = in.readUnsignedVarInt();
-            if (!before90) {
+            if (before80) {
+                // 0.14.3 (41-70): lista de ids de la era (colecciones de mapas). Formato del binario:
+                // [1 byte numMapIds = 1 + padres] y solo si numMapIds >= 2 (quirk 0x0045A986: el bucle
+                // empieza en el elemento 1) los ids[1..] como LongBE — ids[0] = el mapId de la cabecera,
+                // que no se reenvia. El v113 lista la coleccion completa de mapas (Nukkit-MOT ItemMap
+                // mete el propio mapId en eids), asi que se excluyen las entradas iguales al mapId para
+                // que el byte cuente 1 + padres reales; el read() del cliente valida que numMapIds
+                // quepa en el vector de ids (0x0047468D), por eso se acota a 0xFF.
+                long[] parents = new long[Math.min(eidCount, 0xFE)];
+                int parentCount = 0;
+                for (int i = 0; i < eidCount && in.remaining() > 0; i++) {
+                    long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+                    if (eid != mapId && parentCount < parents.length) {
+                        parents[parentCount++] = eid;
+                    }
+                }
+                out.writeByte(1 + parentCount); // numMapIds cuenta TAMBIEN el mapId de la cabecera
+                for (int i = 0; i < parentCount; i++) {
+                    out.writeLongBE(parents[i]);
+                }
+            } else if (!before90) {
                 out.writeUnsignedVarInt(eidCount);
-            }
-            for (int i = 0; i < eidCount && in.remaining() > 0; i++) {
-                long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
-                if (!before90) {
+                for (int i = 0; i < eidCount && in.remaining() > 0; i++) {
+                    long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
                     out.writeEntityUniqueId(dst, eid);
+                }
+            } else {
+                // 80-84: el bloque no existe en 0.15.x (MySoft L210-217); solo se avanza la entrada.
+                for (int i = 0; i < eidCount && in.remaining() > 0; i++) {
+                    in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
                 }
             }
         }
@@ -3394,7 +3438,11 @@ public final class PacketTranslator {
                 int zOffset = in.readByte();
                 String label = in.readString(LegacyProtocol.PROTOCOL_113);
                 int argb = in.readUnsignedVarInt();
-                if (before90) {
+                if (before80) {
+                    // 0.14.3: halfword BE de 2 bytes ((img&0xF)<<4)|(rot&0xF), empaquetado 0x0045AB02,
+                    // lectura simetrica UBFX 0x0047490C — NO el IntBE de 4 bytes de MySoft 0.15.x.
+                    out.writeShortBE(((icon & 0xF) << 4) | (rotation & 0xF));
+                } else if (before90) {
                     out.writeIntBE((icon << 4) | (rotation & 0x0F));
                 } else {
                     out.writeVarInt((icon << 4) | (rotation & 0x0F));
@@ -3402,7 +3450,11 @@ public final class PacketTranslator {
                 out.writeByte(xOffset);
                 out.writeByte(zOffset);
                 out.writeString(dst, label); // LegacyStream: <90 ShortBE len, >=90 uVarInt len
-                out.writeIntLE(argb);        // ARGB LInt (<135, MySoft L145/L269)
+                if (!before80) {
+                    // 80-84/90-112: color por decoracion (LInt ARGB, MySoft L269). 0.14.3 no lo tiene:
+                    // MapDecoration de la era = {img, rot, x, y, label} unicamente (0x00612119).
+                    out.writeIntLE(argb);
+                }
             }
         }
         if ((update & 0x02) != 0 && in.remaining() > 0) {
@@ -3425,7 +3477,12 @@ public final class PacketTranslator {
             // el resto del payload ES el arreglo de colores (w*h uVarInt toABGR) -> consumirlos todos.
             while (in.remaining() > 0) {
                 int color = in.readUnsignedVarInt(); // ABGR (Nukkit-MOT Utils.toABGR)
-                if (before90) {
+                if (before80) {
+                    // 0.14.3: cada pixel es un uint32 ARGB escrito LITTLE-ENDIAN en bruto (WriteBits
+                    // directo sobre el vector, sin swap: 0xFF7FB238 -> bytes 38 b2 7f ff). El v113 viaja
+                    // ABGR, asi que se reordenan R/B antes de escribirlo como uint32 LE.
+                    out.writeIntLE(argbFromAbgr(color));
+                } else if (before90) {
                     out.writeIntLE(color); // LInt ABGR = bytes R,G,B,A
                 } else {
                     out.writeUnsignedVarInt(color);
@@ -3433,6 +3490,17 @@ public final class PacketTranslator {
             }
         }
         return OutboundResult.forward(out.toByteArray());
+    }
+
+    /**
+     * Reordena un color ABGR (como viaja en v113, Nukkit-MOT Utils.toABGR) a ARGB puro. El
+     * ClientboundMapItemDataPacket de 0.14.3 pinta cada pixel como el uint32 ARGB 0xAARRGGBB de
+     * memoria en little-endian (ingenieria inversa 0.14.3, seccion 6.1: Color::toARGB @ 0x002AF50D
+     * y write en bruto del vector), por lo que el puente debe conservar ese orden de bytes y no el
+     * RGBA de 0.15.x.
+     */
+    private static int argbFromAbgr(int abgr) {
+        return (abgr & 0xFF00FF00) | ((abgr >>> 16) & 0x000000FF) | ((abgr << 16) & 0x00FF0000);
     }
 
     private static byte[] translateChunkRadiusUpdatedOutbound(byte[] payload, LegacyProtocol dst) {

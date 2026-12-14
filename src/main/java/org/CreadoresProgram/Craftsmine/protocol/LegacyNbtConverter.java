@@ -388,6 +388,38 @@ public final class LegacyNbtConverter {
     }
 
     /**
+     * Quita "Colors" (el PNG cache del render del lado servidor de Nukkit-MOT) del NBT de un
+     * item mapa en el wire hacia clientes 0.14/0.15. El cliente 0.14.3 real jamas lo lee del
+     * item: MapItem::getMapId solo hace getString("map_uuid") (libminecraftpe.so 0x0051DA21) y
+     * el mapa se renderiza desde MapItemSavedData del Level (que llega por el datapacket de
+     * mapa), nunca desde el NBT del item; el servidor vanilla de la era nunca lo envio (slots
+     * de decenas de bytes).
+     * <p>
+     * Sin esto, en cuanto el mapa tiene imagen renderizada (MapInfoRequestProcessor ->
+     * renderMap -> setImage) el NBT del item crece a ~10-40KB: el eco del MobEquipment
+     * inbound re-serializa el NBT del item con Item::writeUserData, que escribe la longitud
+     * del string interno con ldrsh (short CON SIGNO, libminecraftpe.so 0x00519CE6) — al cruzar
+     * 32767 el prefijo LShort se vuelve negativo y todo lector con signo del wire pierde el
+     * NBT. Es copia defensiva: ante cualquier fallo de parseo devuelve el NBT original.
+     */
+    public static byte[] stripMapColors(byte[] littleEndianNbt) {
+        if (littleEndianNbt == null || littleEndianNbt.length == 0) {
+            return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
+        }
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(littleEndianNbt)) {
+            Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, false);
+            if (!(parsed instanceof CompoundTag compound) || compound.get("Colors") == null) {
+                return littleEndianNbt;
+            }
+            CompoundTag copy = compound.copy();
+            copy.remove("Colors");
+            return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException | RuntimeException e) {
+            return littleEndianNbt;
+        }
+    }
+
+    /**
      * Transcodifica directamente un CompoundTag raiz entre formato network y little-endian sin usar NBTIO.
      */
     public static boolean transcodeRootTag(
