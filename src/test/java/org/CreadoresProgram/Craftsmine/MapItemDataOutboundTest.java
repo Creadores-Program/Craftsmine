@@ -27,7 +27,9 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
  *   updateType IntBE CON bit 0x08 (lista de ids: [1 byte numMapIds = 1 + padres] + padres LongBE,
  *   quirk 0x0045A986); escala solo si updateType & 6; decoraciones = uint32 BE count + halfword BE
  *   2B (img&0xF)<<4|(rot&0xF) + x int8 + y int8 + uint16 BE len + label, SIN color por decoracion;
- *   textura IntBE w,h,x,y + width*height x uint32 ARGB little-endian en bruto (0xFF7FB238 -> 38 b2 7f ff).
+ *   textura IntBE w,h,x,y + width*height x uint32 ABGR little-endian en bruto (LInt ABGR =
+ *   bytes R,G,B,A, identico a 0.15.x: MapInstance::updateTexture 0x00442C44 vuelca el uint32
+ *   guardado tal cual al buffer de textura en orden de bytes RGBA).
  *   Sin dimensionId, sin trackedObjects, sin count de colores.
  * - 80-84 (MySoft ClientboundMapItemDataPacket.php L85/L130-146/L195-199/L210-217/L243-247/
  *   L253-257/L261-265/L269/L280-284/L287-296 y NetworkBinaryStream.php L102-105 (ShortString),
@@ -79,8 +81,9 @@ class MapItemDataOutboundTest {
     @Test
     void textureOnlyPacketIsTranslatedTo014015Layout() {
         byte[] v113 = textureOnlyV113();
-        // 41-70 (0.14.3 real): colores = uint32 ARGB little-endian en bruto ([B,G,R,A]).
-        // v113 viaja ABGR: 0xFF0000FF (A=FF,B=00,G=00,R=FF) -> ARGB 0xFFFF0000 -> bytes 00 00 FF FF.
+        // 41-70 (0.14.3 real): colores = LInt ABGR en bruto, IDENTICO al 0.15.x. El v113 ya viaja
+        // ABGR (Utils.toABGR) y el cliente de la era vuelca el uint32 tal cual a la textura
+        // (updateTexture 0x00442C44-0x00442C70: sin swap, orden de bytes [R,G,B,A]).
         for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_41, LegacyProtocol.PROTOCOL_60,
                 LegacyProtocol.PROTOCOL_70}) {
             PacketTranslator.OutboundResult res = translate(v113, dst);
@@ -93,10 +96,10 @@ class MapItemDataOutboundTest {
             assertEquals(128, r.readIntBE(), dst.name() + " height");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetX");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetZ");
-            // 0.14.3: uint32 ARGB LE = memoria en bruto del pixel (write 0x0045A861, seccion 6.1)
-            assertEquals(0xFFFF0000, r.readIntLE(), dst.name() + " color0");
-            assertEquals(0x7F108040, r.readIntLE(), dst.name() + " color1");
-            assertEquals(0x00010000, r.readIntLE(), dst.name() + " color2");
+            // 0.14.3: LInt ABGR sin conversion (write 0x0045A861 vuelca el valor guardado)
+            assertEquals((int) 0xFF0000FFL, r.readIntLE(), dst.name() + " color0");
+            assertEquals(0x7F408010, r.readIntLE(), dst.name() + " color1");
+            assertEquals(1, r.readIntLE(), dst.name() + " color2");
             assertEquals(0, r.remaining(), dst.name() + " sin bytes extra");
         }
         // 81-84 (0.15.x, MySoft/Multiversion-014): RGBA crudo (sin cambios)
@@ -183,7 +186,7 @@ class MapItemDataOutboundTest {
         byte[] v113 = p.packet();
 
         // --- 70 (0.14.3 real): bit 0x08 + lista de ids de era, halfword BE 2B, sin color por
-        //     decoracion y colores ARGB LE en bruto. trackedObjects (>=135) se descarta igual.
+        //     decoracion y colores ABGR LE en bruto. trackedObjects (>=135) se descarta igual.
         PacketTranslator.OutboundResult res41 = translate(v113, LegacyProtocol.PROTOCOL_70);
         LegacyStream r = LegacyStream.reader(res41.legacyPacket());
         assertEquals(0xC6, r.readByte(), "pid 0.14");
@@ -204,8 +207,8 @@ class MapItemDataOutboundTest {
         assertEquals(1, r.readIntBE(), "h");
         assertEquals(3, r.readIntBE(), "xOff");
         assertEquals(4, r.readIntBE(), "yOff");
-        // 0.14.3: uint32 ARGB little-endian (v113 color 7 ABGR -> ARGB 0x00070000)
-        assertEquals(0x00070000, r.readIntLE(), "color");
+        // 0.14.3: LInt ABGR en bruto (v113 color 7 ABGR -> 7 sin conversion)
+        assertEquals(7, r.readIntLE(), "color");
         assertEquals(0, r.remaining(), "sin bytes extra (sin color de decoracion en la era)");
 
         // --- 90-112: eids conservados, trackedObjects descartados, decoracion VarInt packed + String
@@ -325,10 +328,10 @@ class MapItemDataOutboundTest {
                 + " 00" // scale = 0 (updateType & 6 -> presente; 46 bytes en total)
                 + " 00 00 00 02 00 00 00 02" // width=2, height=2
                 + " 00 00 00 0a 00 00 00 14" // offsetX=10, offsetY=20
-                + " 38 b2 7f ff" // pixel (0,0) = 0xFF7FB238 (LE)
-                + " 7f 7f 7f ff" // pixel (1,0) = 0xFF7F7F7F
-                + " e4 76 3f ff" // pixel (0,1) = 0xFF3F76E4
-                + " 38 b2 7f ff" // pixel (1,1) = 0xFF7FB238
+                + " 7f b2 38 ff" // pixel (0,0) = ABGR 0xFF38B27F (LE): cesped ARGB 0xFF7FB238
+                + " 7f 7f 7f ff" // pixel (1,0) = ABGR 0xFF7F7F7F: piedra ARGB 0xFF7F7F7F
+                + " 3f 76 e4 ff" // pixel (0,1) = ABGR 0xFFE4763F: agua ARGB 0xFF3F76E4
+                + " 7f b2 38 ff" // pixel (1,1) = ABGR 0xFF38B27F
         ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.1, 46 bytes)");
     }
 
@@ -395,7 +398,7 @@ class MapItemDataOutboundTest {
                 + " 00 0d 7e 6c 6f 63 61 6c 5f 70 6c 61 79 65 72" // "~local_player"
                 + " 00 00 00 02 00 00 00 02" // width=2, height=2
                 + " 00 00 00 00 00 00 00 00" // offsetX=0, offsetY=0
-                + " 38 b2 7f ff 7f 7f 7f ff e4 76 3f ff 38 b2 7f ff" // 4 pixeles ARGB LE
+                + " 7f b2 38 ff 7f 7f 7f ff 3f 76 e4 ff 7f b2 38 ff" // 4 pixeles ABGR LE en bruto
         ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.3)");
     }
 

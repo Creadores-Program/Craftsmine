@@ -3478,10 +3478,15 @@ public final class PacketTranslator {
             while (in.remaining() > 0) {
                 int color = in.readUnsignedVarInt(); // ABGR (Nukkit-MOT Utils.toABGR)
                 if (before80) {
-                    // 0.14.3: cada pixel es un uint32 ARGB escrito LITTLE-ENDIAN en bruto (WriteBits
-                    // directo sobre el vector, sin swap: 0xFF7FB238 -> bytes 38 b2 7f ff). El v113 viaja
-                    // ABGR, asi que se reordenan R/B antes de escribirlo como uint32 LE.
-                    out.writeIntLE(argbFromAbgr(color));
+                    // 0.14.3: LInt ABGR en bruto, IDENTICO al 0.15.x (Multiversion-014 legacy p84
+                    // L67-76: "LInt(ABGR) = bytes R,G,B,A = RGBA crudo"). MapInstance::updateTexture
+                    // (libminecraftpe.so 0x00442C44-0x00442C70) copia el uint32 guardado TAL CUAL al
+                    // buffer de textura y el tablero de fondo usa el alpha en el byte mas significativo
+                    // (((i>>7)+i & 1)+2) << 0x1B, 0x00442C52-0x00442C64), o sea un volcado en orden de
+                    // bytes [R,G,B,A]: el int del wire debe llevar R en el byte MENOS significativo
+                    // (ABGR). Una reconversion a ARGB hacia que arena se viera celeste y el mar
+                    // naranja (R y B intercambiados en pantalla).
+                    out.writeIntLE(color);
                 } else if (before90) {
                     out.writeIntLE(color); // LInt ABGR = bytes R,G,B,A
                 } else {
@@ -3490,17 +3495,6 @@ public final class PacketTranslator {
             }
         }
         return OutboundResult.forward(out.toByteArray());
-    }
-
-    /**
-     * Reordena un color ABGR (como viaja en v113, Nukkit-MOT Utils.toABGR) a ARGB puro. El
-     * ClientboundMapItemDataPacket de 0.14.3 pinta cada pixel como el uint32 ARGB 0xAARRGGBB de
-     * memoria en little-endian (ingenieria inversa 0.14.3, seccion 6.1: Color::toARGB @ 0x002AF50D
-     * y write en bruto del vector), por lo que el puente debe conservar ese orden de bytes y no el
-     * RGBA de 0.15.x.
-     */
-    private static int argbFromAbgr(int abgr) {
-        return (abgr & 0xFF00FF00) | ((abgr >>> 16) & 0x000000FF) | ((abgr << 16) & 0x00FF0000);
     }
 
     private static byte[] translateChunkRadiusUpdatedOutbound(byte[] payload, LegacyProtocol dst) {
