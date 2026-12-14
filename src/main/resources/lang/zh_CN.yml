@@ -21,7 +21,6 @@ raknet.pipeline.injected: "CraftsmineNKM 管道已注入 {0}(RakNet v{1},超时=
 player.legacy.join: "旧版玩家已进入世界:{0} | 协议={1}({2}) | 规范桥接={3}"
 player.modern.join: "现代版玩家已加入:{0}(proto={1})"
 player.legacy.quit: "旧版玩家已断开:{0}(proto={1},会话={2}秒)"
-mapinfo.cured: "在处理来自 {1} 的 MapInfoRequestPacket 之前,已修复 {0} 个使用旧版格式 map_uuid 的地图(StringTag->LongTag)"
 command.description: "CraftsmineNKM 实时管理与监控"
 cmd.status.header: "=== CraftsmineNKM v{0} ==="
 cmd.status.line: "桥接范围:{0} | 调试:{1} | RakNet v6:{2} | RakNet v7:{3}"

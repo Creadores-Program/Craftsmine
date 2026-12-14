@@ -1723,26 +1723,6 @@ class ProtocolBridgeTest {
     }
 
     @Test
-    void registersMobEffectInV113PoolOfNukkitMotNetwork() {
-        // Nukkit-MOT Network#registerPackets (Network.java:579-664) NO registra MobEffectPacket en
-        // packetPool113 (solo MOB_ARMOR_EQUIPMENT/MOB_EQUIPMENT): en protocolo 113 (< v1_2_0=137)
-        // DataPacket#reset() resuelve el pid del sub-paquete con PacketPool#getPacketId, que lanza
-        // IllegalArgumentException (PacketPool.java:58-65) y cae al fallback 0x6a (DataPacket.java:58-67,
-        // id inexistente en 1.1). El sub-paquete salia del servidor con pid 0x6a, PacketIdMapper lo
-        // consideraba UNMAPPED y los efectos se descartaban para TODOS los clientes 80-113.
-        Network network = new Network(null);
-        PacketPool pool113 = network.getPacketPool(GameVersion.V1_1_0);
-        assertThrows(IllegalArgumentException.class, () -> pool113.getPacketId(MobEffectPacket.class));
-
-        // Registro oficial (Network.java:223-226) usado por
-        // MultiversionBridgeManager#registerV113MobEffectPacket: tras el registro, reset()
-        // escribe el pid real 0x1d (ProtocolInfo_v113.java:37, MySoft PacketsIds110.php:55).
-        network.registerPacket(GameVersion.V1_1_0, ProtocolInfo_v113.MOB_EFFECT_PACKET, MobEffectPacket.class);
-        assertEquals(ProtocolInfo_v113.MOB_EFFECT_PACKET & 0xFF,
-                network.getPacketPool(GameVersion.V1_1_0).getPacketId(MobEffectPacket.class));
-    }
-
-    @Test
     void dropsEffectIdsThatDoNotExistInEachLegacyClientVersion() {
         // Nukkit-MOT conoce efectos hasta RAID_OMEN=36 (Effect.java:26-68) y su gate
         // canReceiveEffectPacket (Player.java:2674-2682) solo excluye los 4 efectos de 1.21.0

@@ -13,16 +13,25 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 /**
  * Regresion del ClientboundMapItemDataPacket (datapacket de mapa) para 41-112.
  *
- * Entrada v113 tal como la produce Nukkit-MOT ClientboundMapItemDataPacket.encode()
- * (rama protocol < v1_26_40, incluye byte dimensionId en L153):
- * mapId VarLong zigzag + uVarInt update + byte dimensionId + [eids 0x08] +
- * [escala si (0x08|0x02|0x04)] + [0x04: trackedObjects + decoraciones modernas] +
- * [0x02: VarInt w/h/x/y + uVarInt count + colores uVarInt].
+ * Entrada v113 tal como la produce Nukkit-MOT ClientboundMapItemDataPacket.encode() rama legacy
+ * (protocol 113 < 2168), bytecode verificado del jar MOT-SNAPSHOT:
+ * mapId VarLong zigzag + uVarInt update [SIN dimensionId: solo >=137, bc 770-788] +
+ * [eids 0x08] + [escala si update&0x0E] + [0x04: trackedObjects + decoraciones] +
+ * [0x02: VarInt w/h/x/y + colores uVarInt toABGR hasta el fin del paquete (SIN count: solo >=137,
+ * bc 1156-1181)]. La respuesta tipica del nucleo (ItemMap.trySendImage) es update=0x02 con
+ * w=h=128, x=z=0, scale=0 y 16384 colores: exactamente el paquete que llega al traductor.
  *
  * Referencias de destino:
- * - 41-84 (<90): MySoft ClientboundMapItemDataPacket.php L85/L130-146/L195-199/L210-217/L243-247/
+ * - 41-70 (familia V0_14, cliente 0.14.x REAL): ingenieria inversa de libminecraftpe.so MCPE 0.14.3
+ *   (ClientboundMapItemDataPacket::write @ 0x0045A861 / read @ 0x0047468D): mapId LongBE;
+ *   updateType IntBE CON bit 0x08 (lista de ids: [1 byte numMapIds = 1 + padres] + padres LongBE,
+ *   quirk 0x0045A986); escala solo si updateType & 6; decoraciones = uint32 BE count + halfword BE
+ *   2B (img&0xF)<<4|(rot&0xF) + x int8 + y int8 + uint16 BE len + label, SIN color por decoracion;
+ *   textura IntBE w,h,x,y + width*height x uint32 ARGB little-endian en bruto (0xFF7FB238 -> 38 b2 7f ff).
+ *   Sin dimensionId, sin trackedObjects, sin count de colores.
+ * - 80-84 (MySoft ClientboundMapItemDataPacket.php L85/L130-146/L195-199/L210-217/L243-247/
  *   L253-257/L261-265/L269/L280-284/L287-296 y NetworkBinaryStream.php L102-105 (ShortString),
- *   L1075-1090 (EntityUniqueId <90 = LongBE); Multiversion-014 legacy p70/p84 L53-81 (LongBE + IntBE
+ *   L1075-1090 (EntityUniqueId <90 = LongBE); Multiversion-014 legacy p84 L53-81 (LongBE + IntBE
  *   + RGBA crudo 4 bytes/color). Sin dimensionId, sin eids, sin trackedObjects, sin count.
  * - 90-112: MySoft mismo archivo (>=90 usa VarInts; <135 sin dimensionId, sin trackedObjects,
  *   sin count, decoracion packed VarInt + LInt ARGB, colores uVarInt).
@@ -30,15 +39,14 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
  */
 class MapItemDataOutboundTest {
 
-    /** Constructor del paquete v113 con el layout exacto del encode() de Nukkit-MOT (P113). */
+    /** Constructor del paquete v113 con el layout exacto del encode() legacy de Nukkit-MOT (P113). */
     private static final class V113Map {
         final LegacyStream w = LegacyStream.writer(64);
 
-        V113Map(long mapId, int update, int dimensionId) {
+        V113Map(long mapId, int update) {
             w.writeByte(ProtocolInfo_v113.CLIENTBOUND_MAP_ITEM_DATA_PACKET & 0xFF);
-            w.writeVarLong(mapId); // putEntityUniqueId = putVarLong (BinaryStream.java:2536-2538)
-            w.writeUnsignedVarInt(update); // L152
-            w.writeByte(dimensionId); // L153: siempre presente en 113
+            w.writeVarLong(mapId); // putVarLong zigzag (bc 6-13)
+            w.writeUnsignedVarInt(update); // bc 764-767
         }
 
         byte[] packet() {
@@ -53,17 +61,17 @@ class MapItemDataOutboundTest {
         return res;
     }
 
-    /** Paquete tipico del nucleo (ItemMap.trySendImage): solo textura 128x128 + 3 colores ABGR. */
+    /** Paquete tipico del nucleo (ItemMap.trySendImage): solo textura 128x128 + 3 colores toABGR. */
     private byte[] textureOnlyV113() {
-        V113Map p = new V113Map(0x1234L, 0x02, 0);
-        p.w.writeByte(0); // scale (L168-170: presente con 0x02)
+        V113Map p = new V113Map(0x1234L, 0x02);
+        p.w.writeByte(0); // scale (bc 883-891: presente con update&0x0E)
         p.w.writeVarInt(128); // width
         p.w.writeVarInt(128); // height
         p.w.writeVarInt(0); // offsetX
         p.w.writeVarInt(0); // offsetZ
-        p.w.writeUnsignedVarInt(3); // colorCount (L203/L214)
-        p.w.writeUnsignedVarInt((int) 0xFF0000FFL); // ABGR alpha=FF, azul
-        p.w.writeUnsignedVarInt(0x7F408010); // ABGR arbitrario
+        // SIN count de colores (solo >=137): los 3 colores van seguidos hasta el fin del paquete
+        p.w.writeUnsignedVarInt((int) 0xFF0000FFL); // toABGR de alpha=FF, azul
+        p.w.writeUnsignedVarInt(0x7F408010); // toABGR arbitrario
         p.w.writeUnsignedVarInt(1);
         return p.packet();
     }
@@ -71,22 +79,39 @@ class MapItemDataOutboundTest {
     @Test
     void textureOnlyPacketIsTranslatedTo014015Layout() {
         byte[] v113 = textureOnlyV113();
+        // 41-70 (0.14.3 real): colores = uint32 ARGB little-endian en bruto ([B,G,R,A]).
+        // v113 viaja ABGR: 0xFF0000FF (A=FF,B=00,G=00,R=FF) -> ARGB 0xFFFF0000 -> bytes 00 00 FF FF.
         for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_41, LegacyProtocol.PROTOCOL_60,
-                LegacyProtocol.PROTOCOL_70, LegacyProtocol.PROTOCOL_81, LegacyProtocol.PROTOCOL_84}) {
+                LegacyProtocol.PROTOCOL_70}) {
             PacketTranslator.OutboundResult res = translate(v113, dst);
             LegacyStream r = LegacyStream.reader(res.legacyPacket());
-            int pid = r.readByte();
-            int expectedPid = dst.getFamily() == LegacyProtocol.Family.V0_14 ? 0xC6 : 0x3B;
-            assertEquals(expectedPid, pid, dst.name());
+            assertEquals(0xC6, r.readByte(), dst.name());
             assertEquals(0x1234L, r.readLongBE(), dst.name() + " mapId LongBE");
             assertEquals(0x02, r.readIntBE(), dst.name() + " update IntBE");
-            // No dimensionId ni count de colores: escala inmediatamente tras el update
             assertEquals(0, r.readByte(), dst.name() + " scale");
             assertEquals(128, r.readIntBE(), dst.name() + " width");
             assertEquals(128, r.readIntBE(), dst.name() + " height");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetX");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetZ");
-            // LInt(ABGR) = bytes R,G,B,A en ese orden (RGBA crudo p70/p84 L67-76)
+            // 0.14.3: uint32 ARGB LE = memoria en bruto del pixel (write 0x0045A861, seccion 6.1)
+            assertEquals(0xFFFF0000, r.readIntLE(), dst.name() + " color0");
+            assertEquals(0x7F108040, r.readIntLE(), dst.name() + " color1");
+            assertEquals(0x00010000, r.readIntLE(), dst.name() + " color2");
+            assertEquals(0, r.remaining(), dst.name() + " sin bytes extra");
+        }
+        // 81-84 (0.15.x, MySoft/Multiversion-014): RGBA crudo (sin cambios)
+        for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_81, LegacyProtocol.PROTOCOL_84}) {
+            PacketTranslator.OutboundResult res = translate(v113, dst);
+            LegacyStream r = LegacyStream.reader(res.legacyPacket());
+            assertEquals(0x3B, r.readByte(), dst.name());
+            assertEquals(0x1234L, r.readLongBE(), dst.name() + " mapId LongBE");
+            assertEquals(0x02, r.readIntBE(), dst.name() + " update IntBE");
+            assertEquals(0, r.readByte(), dst.name() + " scale");
+            assertEquals(128, r.readIntBE(), dst.name() + " width");
+            assertEquals(128, r.readIntBE(), dst.name() + " height");
+            assertEquals(0, r.readIntBE(), dst.name() + " offsetX");
+            assertEquals(0, r.readIntBE(), dst.name() + " offsetZ");
+            // LInt(ABGR) = bytes R,G,B,A en ese orden (RGBA crudo p84 L67-76)
             int c0 = r.readIntLE();
             int c1 = r.readIntLE();
             int c2 = r.readIntLE();
@@ -127,7 +152,7 @@ class MapItemDataOutboundTest {
     /** Paquete con eids + trackedObjects + decoraciones + textura: ejercita el descarte de secciones 113. */
     @Test
     void fullPacketDropsLegacyInexistentSectionsAndRepacksDecorations() {
-        V113Map p = new V113Map(77L, 0x02 | 0x04 | 0x08, 0);
+        V113Map p = new V113Map(77L, 0x02 | 0x04 | 0x08);
         p.w.writeUnsignedVarInt(2); // eids.length (L162-166)
         p.w.writeVarLong(9L);
         p.w.writeVarLong(-3L);
@@ -153,31 +178,35 @@ class MapItemDataOutboundTest {
         p.w.writeVarInt(1); // h
         p.w.writeVarInt(3); // offsetX
         p.w.writeVarInt(4); // offsetZ
-        p.w.writeUnsignedVarInt(1); // colorCount
+        // SIN count de colores (solo >=137): los colores van seguidos hasta el fin del paquete
         p.w.writeUnsignedVarInt(7);
         byte[] v113 = p.packet();
 
-        // --- 41-84: sin eids, sin trackedObjects, decoracion IntBE packed + ShortString + LInt ARGB
+        // --- 70 (0.14.3 real): bit 0x08 + lista de ids de era, halfword BE 2B, sin color por
+        //     decoracion y colores ARGB LE en bruto. trackedObjects (>=135) se descarta igual.
         PacketTranslator.OutboundResult res41 = translate(v113, LegacyProtocol.PROTOCOL_70);
         LegacyStream r = LegacyStream.reader(res41.legacyPacket());
         assertEquals(0xC6, r.readByte(), "pid 0.14");
         assertEquals(77L, r.readLongBE(), "mapId");
-        assertEquals(0x02 | 0x04, r.readIntBE(), "update sin bit 0x08");
+        assertEquals(0x02 | 0x04 | 0x08, r.readIntBE(), "update CON bit 0x08 (lista de ids de la era)");
+        assertEquals(3, r.readByte(), "numMapIds = 1 (el propio) + 2 padres");
+        assertEquals(9L, r.readLongBE(), "padre 0 LongBE");
+        assertEquals(-3L, r.readLongBE(), "padre 1 LongBE");
         assertEquals(2, r.readByte(), "scale (0x02|0x04 presente)");
         assertEquals(1, r.readIntBE(), "decCount IntBE");
-        assertEquals((3 << 4) | 5, r.readIntBE(), "weird IntBE icono<<4|rot");
+        assertEquals((3 << 4) | 5, r.readShortBE(), "halfword BE 2B icono<<4|rot");
         assertEquals(0xF4, r.readByte(), "offsetX");
         assertEquals(34, r.readByte(), "offsetZ");
         int labelLen = r.readShortBE();
-        assertEquals(4, labelLen, "label ShortString len");
+        assertEquals(4, labelLen, "label uint16 BE len");
         assertEquals("base", new String(r.readBytes(labelLen), java.nio.charset.StandardCharsets.UTF_8));
-        assertEquals((int) 0xFF00FF00L, r.readIntLE(), "ARGB LInt");
         assertEquals(2, r.readIntBE(), "w");
         assertEquals(1, r.readIntBE(), "h");
         assertEquals(3, r.readIntBE(), "xOff");
         assertEquals(4, r.readIntBE(), "yOff");
-        assertEquals(7, r.readIntLE(), "color");
-        assertEquals(0, r.remaining(), "sin bytes extra");
+        // 0.14.3: uint32 ARGB little-endian (v113 color 7 ABGR -> ARGB 0x00070000)
+        assertEquals(0x00070000, r.readIntLE(), "color");
+        assertEquals(0, r.remaining(), "sin bytes extra (sin color de decoracion en la era)");
 
         // --- 90-112: eids conservados, trackedObjects descartados, decoracion VarInt packed + String
         PacketTranslator.OutboundResult res105 = translate(v113, LegacyProtocol.PROTOCOL_105);
@@ -205,14 +234,29 @@ class MapItemDataOutboundTest {
         assertEquals(0, r2.remaining(), "sin bytes extra");
     }
 
-    /** Solo eids (0x08): <90 debe quitar bit y byte de escala del 113; 90-112 conserva eids sin escala. */
+    /**
+     * Solo eids (0x08): 41-70 conserva el bit y emite la lista de ids de la era (sin escala, porque
+     * el byte de escala solo viaja con updateType & 6); 80-84 quita bit y byte de escala del 113;
+     * 90-112 conserva eids sin escala.
+     */
     @Test
-    void entitiesOnlyPacketStripsFlagOn014015AndScaleOnBothRanges() {
-        V113Map p = new V113Map(5L, 0x08, 0);
+    void entitiesOnlyPacketKeepsIdListOn0140StripsOn015AndScaleOnBothRanges() {
+        V113Map p = new V113Map(5L, 0x08);
         p.w.writeUnsignedVarInt(1);
         p.w.writeVarLong(11L);
         p.w.writeByte(3); // scale del 113 (presente por 0x08)
         byte[] v113 = p.packet();
+
+        // 70 (0.14.3): updateType 8 valido (rama write 0x0045A960); numMapIds = 1 + 1 padre
+        // (ids[0] = el mapId de la cabecera, que no se reenvia) y SIN escala (solo-de-ids).
+        PacketTranslator.OutboundResult res70 = translate(v113, LegacyProtocol.PROTOCOL_70);
+        LegacyStream r70 = LegacyStream.reader(res70.legacyPacket());
+        assertEquals(0xC6, r70.readByte(), "pid 0.14");
+        assertEquals(5L, r70.readLongBE(), "mapId");
+        assertEquals(0x08, r70.readIntBE(), "update conserva 0x08 (lista de ids de la era)");
+        assertEquals(2, r70.readByte(), "numMapIds = 1 + 1 padre");
+        assertEquals(11L, r70.readLongBE(), "padre LongBE");
+        assertEquals(0, r70.remaining(), "sin escala con solo 0x08");
 
         PacketTranslator.OutboundResult res41 = translate(v113, LegacyProtocol.PROTOCOL_84);
         LegacyStream r = LegacyStream.reader(res41.legacyPacket());
@@ -238,5 +282,158 @@ class MapItemDataOutboundTest {
         byte[] v113 = textureOnlyV113();
         PacketTranslator.OutboundResult res = translate(v113, LegacyProtocol.PROTOCOL_113);
         assertArrayEquals(v113, res.legacyPacket(), "113 debe reenviarse sin cambios");
+    }
+
+    // ------------------------------------------------------------------
+    // Conformidad byte a byte con el hex verificado del binario 0.14.3
+    // (libminecraftpe.so, codificador de referencia validado con round-trip)
+    // ------------------------------------------------------------------
+
+    private static byte[] fromHex(String hex) {
+        String clean = hex.replaceAll("\\s+", "");
+        byte[] out = new byte[clean.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(clean.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    /** Doc 0.14.3 seccion 9.1: textura 2x2 en (10,20), updateType = 2 (46 bytes). */
+    @Test
+    void textureOnly014Matches0143BinaryGoldenHex() {
+        V113Map p = new V113Map(0x1234L, 0x02);
+        p.w.writeByte(0); // scale (bc 883-891: presente con update&0x0E)
+        p.w.writeVarInt(2); // width
+        p.w.writeVarInt(2); // height
+        p.w.writeVarInt(10); // offsetX
+        p.w.writeVarInt(20); // offsetZ
+        // SIN count de colores (solo >=137); v113 viaja ABGR (Utils.toABGR del ARGB de la era):
+        // cesped 0xFF7FB238, piedra 0xFF7F7F7F, agua 0xFF3F76E4, cesped 0xFF7FB238
+        p.w.writeUnsignedVarInt((int) 0xFF38B27FL);
+        p.w.writeUnsignedVarInt((int) 0xFF7F7F7FL);
+        p.w.writeUnsignedVarInt((int) 0xFFE4763FL);
+        p.w.writeUnsignedVarInt((int) 0xFF38B27FL);
+
+        PacketTranslator.OutboundResult res = translate(p.packet(), LegacyProtocol.PROTOCOL_70);
+        // Nota: el listado hex de la seccion 9.1 del documento omite la linea del byte de escala, pero
+        // su propio conteo (46 bytes) la incluye: con updateType=2 el bit & 6 es distinto de cero, por
+        // lo que el byte de escala SI viaja (misma regla que la seccion 9.2 con updateType=4).
+        assertArrayEquals(fromHex(
+                "c6"
+                + " 00 00 00 00 00 00 12 34" // mapId LongBE
+                + " 00 00 00 02" // updateType IntBE
+                + " 00" // scale = 0 (updateType & 6 -> presente; 46 bytes en total)
+                + " 00 00 00 02 00 00 00 02" // width=2, height=2
+                + " 00 00 00 0a 00 00 00 14" // offsetX=10, offsetY=20
+                + " 38 b2 7f ff" // pixel (0,0) = 0xFF7FB238 (LE)
+                + " 7f 7f 7f ff" // pixel (1,0) = 0xFF7F7F7F
+                + " e4 76 3f ff" // pixel (0,1) = 0xFF3F76E4
+                + " 38 b2 7f ff" // pixel (1,1) = 0xFF7FB238
+        ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.1, 46 bytes)");
+    }
+
+    /** Doc 0.14.3 seccion 9.2: solo decoraciones, updateType = 4 (halfword 2B, sin color). */
+    @Test
+    void decorationsOnly014Matches0143BinaryGoldenHex() {
+        V113Map p = new V113Map(0x1234L, 0x04);
+        p.w.writeByte(0); // scale (v113: presente con 0x04)
+        p.w.writeUnsignedVarInt(0); // trackedEntities del 113 (>=135): descartar
+        p.w.writeUnsignedVarInt(1); // 1 decoracion
+        p.w.writeByte(1); // img = 1
+        p.w.writeByte(8); // rot = 8
+        p.w.writeByte(50); // x
+        p.w.writeByte(80); // y
+        p.w.writeString(LegacyProtocol.PROTOCOL_113, "~local_player");
+        p.w.writeUnsignedVarInt(0xFF00000); // color del v113: NO existe en la decoracion de la era
+
+        PacketTranslator.OutboundResult res = translate(p.packet(), LegacyProtocol.PROTOCOL_70);
+        assertArrayEquals(fromHex(
+                "c6"
+                + " 00 00 00 00 00 00 12 34" // mapId LongBE
+                + " 00 00 00 04" // updateType IntBE
+                + " 00" // scale = 0 (bit6 -> presente)
+                + " 00 00 00 01" // 1 decoracion (uint32 BE)
+                + " 00 18" // halfword BE: img=1, rot=8
+                + " 32 50" // x=50, y=80
+                + " 00 0d" // label uint16 BE len = 13
+                + " 7e 6c 6f 63 61 6c 5f 70 6c 61 79 65 72" // "~local_player"
+        ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.2): sin color por decoracion");
+    }
+
+    /** Doc 0.14.3 seccion 9.3: packet completo, updateType = 6 (69 bytes). */
+    @Test
+    void full014Matches0143BinaryGoldenHex() {
+        V113Map p = new V113Map(0x1234L, 0x06);
+        p.w.writeByte(1); // scale (v113: presente con 0x02|0x04)
+        p.w.writeUnsignedVarInt(0); // trackedEntities del 113 (>=135): descartar
+        p.w.writeUnsignedVarInt(1); // 1 decoracion
+        p.w.writeByte(0); // img = 0
+        p.w.writeByte(0); // rot = 0
+        p.w.writeByte(-10); // x (int8 con signo)
+        p.w.writeByte(20); // y
+        p.w.writeString(LegacyProtocol.PROTOCOL_113, "~local_player");
+        p.w.writeUnsignedVarInt(0xFF00000); // color del v113: no viaja en la era
+        p.w.writeVarInt(2); // w
+        p.w.writeVarInt(2); // h
+        p.w.writeVarInt(0); // offsetX
+        p.w.writeVarInt(0); // offsetZ
+        // SIN count; colores toABGR de la era
+        p.w.writeUnsignedVarInt((int) 0xFF38B27FL);
+        p.w.writeUnsignedVarInt((int) 0xFF7F7F7FL);
+        p.w.writeUnsignedVarInt((int) 0xFFE4763FL);
+        p.w.writeUnsignedVarInt((int) 0xFF38B27FL);
+
+        PacketTranslator.OutboundResult res = translate(p.packet(), LegacyProtocol.PROTOCOL_70);
+        assertArrayEquals(fromHex(
+                "c6"
+                + " 00 00 00 00 00 00 12 34" // mapId LongBE
+                + " 00 00 00 06" // updateType IntBE
+                + " 01" // scale = 1
+                + " 00 00 00 01" // 1 decoracion
+                + " 00 00" // halfword BE: img=0, rot=0
+                + " f6 14" // x=-10 (int8), y=20
+                + " 00 0d 7e 6c 6f 63 61 6c 5f 70 6c 61 79 65 72" // "~local_player"
+                + " 00 00 00 02 00 00 00 02" // width=2, height=2
+                + " 00 00 00 00 00 00 00 00" // offsetX=0, offsetY=0
+                + " 38 b2 7f ff 7f 7f 7f ff e4 76 3f ff 38 b2 7f ff" // 4 pixeles ARGB LE
+        ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.3)");
+    }
+
+    /**
+     * Doc 0.14.3 seccion 9.4: lista de ids con padre, updateType = 8 (22 bytes). El byte numMapIds
+     * cuenta 1 + padres y el propio mapId no se reenvia (el bucle del original empieza en ids[1]).
+     * Un eids que incluya al propio mapId (patron de Nukkit-MOT ItemMap para colecciones) se
+     * normaliza a "sin padres" en el conteo.
+     */
+    @Test
+    void idList014KeepsParentChainAndExcludesOwnMapId() {
+        V113Map p = new V113Map(0x1234L, 0x08);
+        p.w.writeUnsignedVarInt(1);
+        p.w.writeVarLong(0xABCDL); // el padre
+        p.w.writeByte(0); // scale del v113 (presente por 0x08): la era NO lo envia con solo-ids
+
+        PacketTranslator.OutboundResult res = translate(p.packet(), LegacyProtocol.PROTOCOL_70);
+        assertArrayEquals(fromHex(
+                "c6"
+                + " 00 00 00 00 00 00 12 34" // mapId (el primero de la cadena)
+                + " 00 00 00 08" // updateType = 8
+                + " 02" // numMapIds = 2 (1 + 1 padre)
+                + " 00 00 00 00 00 00 ab cd" // el padre (ids[1..])
+        ), res.legacyPacket(), "hex verificado del binario 0.14.3 (seccion 9.4)");
+
+        // Variante Nukkit-MOT (ItemMap mete el propio mapId en eids): queda como coleccion de 1.
+        V113Map self = new V113Map(5L, 0x08);
+        self.w.writeUnsignedVarInt(2);
+        self.w.writeVarLong(5L); // el propio mapId
+        self.w.writeVarLong(9L); // un padre real
+        self.w.writeByte(3); // scale del 113
+        PacketTranslator.OutboundResult resSelf = translate(self.packet(), LegacyProtocol.PROTOCOL_41);
+        LegacyStream rs = LegacyStream.reader(resSelf.legacyPacket());
+        assertEquals(0xC6, rs.readByte(), "pid 0.14");
+        assertEquals(5L, rs.readLongBE(), "mapId");
+        assertEquals(0x08, rs.readIntBE(), "update conserva 0x08");
+        assertEquals(2, rs.readByte(), "numMapIds = 1 + 1 padre (excluye la entrada == mapId)");
+        assertEquals(9L, rs.readLongBE(), "padre LongBE");
+        assertEquals(0, rs.remaining(), "sin escala con solo 0x08");
     }
 }

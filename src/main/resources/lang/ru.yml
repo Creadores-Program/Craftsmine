@@ -21,7 +21,6 @@ raknet.pipeline.injected: "Конвейер CraftsmineNKM внедрён в {0} 
 player.legacy.join: "Устаревший игрок подключился к миру: {0} | протокол={1} ({2}) | канонический мост={3}"
 player.modern.join: "Современный игрок присоединился: {0} (proto={1})"
 player.legacy.quit: "Устаревший игрок отключился: {0} (proto={1}, сессия={2}с)"
-mapinfo.cured: "Исправлено карт: {0} с map_uuid в устаревшем формате (StringTag->LongTag) перед обработкой MapInfoRequestPacket от {1}"
 command.description: "Администрирование и мониторинг CraftsmineNKM в реальном времени"
 cmd.status.header: "=== CraftsmineNKM v{0} ==="
 cmd.status.line: "Диапазон моста: {0} | Отладка: {1} | RakNet v6: {2} | RakNet v7: {3}"
