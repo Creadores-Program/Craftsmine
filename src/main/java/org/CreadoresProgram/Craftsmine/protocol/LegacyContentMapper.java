@@ -697,6 +697,10 @@ public final class LegacyContentMapper {
                 case 23, 24, 25 -> 11; // Horse, Donkey, Mule -> Cow
                 case 26, 46, 48 -> 34; // SkeletonHorse, Stray, WitherSkeleton -> Skeleton
                 case 27, 47 -> 32;     // ZombieHorse, Husk -> Zombie
+                // Wither (52) entra aqui ya reemplazado a 48 por la rama isBefore90 (52 -> 48),
+                // y 48 -> 34 aqui; translateMetadataToPre90 re-inyecta la key 0x10 (SkeletonType=1)
+                // para que el Wither degradado se vea como esqueleto wither, igual que 0.15.x
+                // traduce 52 -> 48 nativo.
                 default -> mapped;
             };
         }
@@ -974,7 +978,10 @@ public final class LegacyContentMapper {
             // tanto en el spawn (AddEntity) como en los deltas (SetEntityData), para que el
             // cliente 0.14.x renderice el modelo/textura de wither (finalizeMobSpawn 0x00512824
             // marca la variante cuando SkeletonType != 0) y no degrade al esqueleto comun.
-            if (rawType == 48 && mappedType == 34) {
+            // Wither (52) se degrada igual: 52 -> 48 (isBefore90) -> 34 (isBefore80), por lo que
+            // tambien llega como Skeleton y necesita la misma key 0x10 = 1 para verse como esqueleto
+            // wither en 0.14.x (mismo reemplazo visual que ya hace 0.15.x con 52 -> 48).
+            if ((rawType == 48 || rawType == 52) && mappedType == 34) {
                 out.writeByte((DATA_TYPE_BYTE << 5) | 16); // SkeletonType (0.14 key 0x10)
                 out.writeByte(1);                          // 1 = Wither Skeleton (0 = normal)
             }

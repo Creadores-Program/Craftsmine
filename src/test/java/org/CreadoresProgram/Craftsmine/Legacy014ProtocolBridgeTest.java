@@ -1375,6 +1375,101 @@ class Legacy014ProtocolBridgeTest {
         }
     }
 
+    @Test
+    void testWitherMobBecomesWitherSkeletonVariantFor014() {
+        // Wither (52) en 0.14.x (41-70): el Wither es una entidad de 0.16/0.17 (isBefore90 la
+        // degrada 52 -> 48 WitherSkeleton) y el cliente 0.14.x no conoce ni 52 ni 48, asi que en
+        // pre80 se encadena 52 -> 48 -> 34 (Skeleton). Para que no se vea como esqueleto COMUN
+        // (igual que en 0.15.x el 52 se traduce a wither skeleton), la metadata de variante
+        // SkeletonType (key 0x10 BYTE=1, misma key REA del test anterior) se sintetiza tambien
+        // cuando la entidad ORIGEN es un Wither (52) degradado a 34.
+        for (int proto : new int[]{41, 45, 46, 60, 70}) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, proto);
+            state.setPlayerEntityId(1L);
+
+            // 1) Mapeo de tipos: 52 se degrada a Skeleton (34) para 0.14.x
+            assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(52, target),
+                    "Wither (52) degrada a Skeleton (34) en 0.14.x proto=" + proto);
+
+            // 2) AddEntity de un Wither v113 (type 52, sin metadata extra)
+            LegacyStream wither = LegacyStream.writer(96);
+            wither.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+            wither.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 200L);
+            wither.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 200L);
+            wither.writeUnsignedVarInt(52); // WITHER en v113
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+            wither.writeFloatLE(0f); // pitch escalado
+            wither.writeFloatLE(0f); // yaw escalado
+            wither.writeUnsignedVarInt(0); // sin atributos
+            wither.writeUnsignedVarInt(0); // sin metadata
+
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, null, state);
+            assertFalse(out.suppress(), "Wither no debe suprimirse en 0.14.x proto=" + proto);
+            LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+            assertEquals(200L, r.readEntityRuntimeId(target));
+            assertEquals(34, r.readIntBE(), "Wither viaja como Skeleton (34) proto=" + proto);
+            for (int i = 0; i < 6; i++) {
+                r.readFloatBE(); // pos + motion
+            }
+            r.readFloatBE(); // yaw
+            r.readFloatBE(); // pitch
+            // metadata: defaults + SkeletonType=1 + terminador + links
+            byte[] meta = r.readRemaining();
+            byte[] metaOnly = java.util.Arrays.copyOfRange(meta, 0, meta.length - 2);
+            assertEquals(0x7F, metaOnly[metaOnly.length - 1] & 0xFF, "terminador proto=" + proto);
+            assertEquals(0x01, metaOnly[metaOnly.length - 2] & 0xFF, "SkeletonType=1 antes del terminador proto=" + proto);
+            assertEquals(0x10, metaOnly[metaOnly.length - 3] & 0xFF,
+                    "penultima entrada de metadata debe ser (BYTE<<5)|16=0x10 proto=" + proto);
+            parseLegacyMetadataAndAssertSkeletonType(metaOnly, proto, 1);
+
+            // 3) SetEntityData (delta) sobre el Wither ya rastreado: la key 0x10=1 se re-inyecta
+            PacketTranslator.OutboundResult deltaOut = PacketTranslator.translateOutbound(
+                    buildV113SetEntityDataOnFire(200L), target, true, null, state);
+            assertFalse(deltaOut.suppress());
+            LegacyStream dr = LegacyStream.reader(deltaOut.legacyPacket(), 1, deltaOut.legacyPacket().length - 1);
+            assertEquals(200L, dr.readEntityRuntimeId(target), "delta aplica al eid del wither proto=" + proto);
+            byte[] deltaMeta = dr.readRemaining();
+            parseLegacyMetadataAndAssertSkeletonType(deltaMeta, proto, 1);
+        }
+
+        // Aislamiento 0.15.x (80/84): el Wither sigue traduciendose a WitherSkeleton (48) NATIVO
+        // con el reemplazo clasico isBefore90 (52 -> 48) y SIN la key 0x10 sintetizada (NO tocar 80+)
+        for (LegacyProtocol modern : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_80, LegacyProtocol.PROTOCOL_84}) {
+            assertEquals(48, LegacyContentMapper.mapEntityTypeOutbound(52, modern),
+                    "0.15.x mantiene Wither -> WitherSkeleton (48) proto=" + modern);
+            LegacyStream wither = LegacyStream.writer(96);
+            wither.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+            wither.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 200L);
+            wither.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 200L);
+            wither.writeUnsignedVarInt(52);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+            wither.writeFloatLE(0f);
+            wither.writeFloatLE(0f);
+            wither.writeUnsignedVarInt(0);
+            wither.writeUnsignedVarInt(0);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), modern, true);
+            assertFalse(out.suppress());
+            LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+            assertEquals(200L, r.readEntityRuntimeId(modern));
+            assertEquals(48, r.readIntBE(), "0.15.x conserva el reemplazo Wither -> WitherSkeleton (48)");
+            for (int i = 0; i < 6; i++) {
+                r.readFloatBE();
+            }
+            r.readFloatBE();
+            r.readFloatBE();
+            assertEquals(0, r.readIntBE(), "modifiers intBE presentes en 0.15.x");
+            byte[] meta = r.readRemaining();
+            byte[] metaOnly = java.util.Arrays.copyOfRange(meta, 0, meta.length - 2);
+            String hex = java.util.HexFormat.of().formatHex(meta);
+            assertTrue(hex.endsWith("7f0000"), "terminador + links en 0.15.x");
+            assertFalse(parseLegacyMetadataHasKey16(metaOnly, modern),
+                    "0.15.x NO debe llevar SkeletonType key 0x10 para el Wither");
+        }
+    }
+
     /**
      * Parsea un dump de metadata legacy 0.14.x (formato byte (type<<5)|key hasta 0x7F) y verifica la
      * key 16 (SkeletonType): si expected=1 debe aparecer con valor 1; si expected=0 NO debe aparecer
