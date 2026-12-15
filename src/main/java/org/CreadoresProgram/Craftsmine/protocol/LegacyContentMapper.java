@@ -773,6 +773,7 @@ public final class LegacyContentMapper {
         boolean wroteNoAi = false;
         boolean replaced = spawnInfo != null && spawnInfo.isReplaced();
         int mappedType = spawnInfo != null ? spawnInfo.mappedType() : -1;
+        int rawType = spawnInfo != null ? spawnInfo.rawType() : -1;
         // 0.14.x (41-70): Nukkit-Retro Binary.writeLegacyMetadata (Binary.java:147-181) SIEMPRE escribe
         // los keys 0,1,2,3,4,15,23,24 (air, nametag ACTUAL, leadHolder, lead) y SOLO admite esos
         // keys (mas los opcionales 7,8,16,17); keys 14/18/19/20/21 son de 0.15.x y se omiten.
@@ -959,6 +960,24 @@ public final class LegacyContentMapper {
             out.writeLongLE(leadHolderEid);
             out.writeByte((DATA_TYPE_BYTE << 5) | 24);
             out.writeByte(leashed ? 1 : 0);
+            // Wither Skeleton en 0.14.x (41-70): el cliente de la era NO conoce la entidad 48
+            // (tabla de mobs del binario libminecraftpe014.so: Zombie..Blaze sin Witherskeleton;
+            // unica clase 8Skeleton con enum SkeletonType) — un WitherSkeleton se representa como
+            // esqueleto normal (ID 34, ya garantizado por mapEntityTypeOutbound 48->34 en < 80)
+            // + metadata de variante SkeletonType. REA del binario 0.14:
+            // - Skeleton::getSkeletonType (0x00512738): SynchedEntityData::getInt8(this+0x50, key=0x10)
+            // - Skeleton::_setSkeletonType (0x00518df0): escribe la misma key 0x10 (byte)
+            // - SynchedEntityData::_writeDataItem (0x004d1a58): wire byte = (type<<5)|(key&0x1F)
+            // => en el alambre 0.14.x la variante viaja como key 0x10 (16) BYTE: 0 = normal,
+            // 1 = wither. Vanilla 0.14 (server) escribia este campo en cada dump del esqueleto,
+            // asi que se sintetiza SIEMPRE que la entidad origen sea un WitherSkeleton (48),
+            // tanto en el spawn (AddEntity) como en los deltas (SetEntityData), para que el
+            // cliente 0.14.x renderice el modelo/textura de wither (finalizeMobSpawn 0x00512824
+            // marca la variante cuando SkeletonType != 0) y no degrade al esqueleto comun.
+            if (rawType == 48 && mappedType == 34) {
+                out.writeByte((DATA_TYPE_BYTE << 5) | 16); // SkeletonType (0.14 key 0x10)
+                out.writeByte(1);                          // 1 = Wither Skeleton (0 = normal)
+            }
         } else if (dst.isBefore90()) {
             // 0.15.x (80-84): Nukkit-Retro usa writeLegacyMetadata para TODOS los protocolos < 0.16
             // (0.14 y 0.15, Binary.java:80-83) y su stopSleep difunde key 17 = (0,0,0) tambien a 0.15

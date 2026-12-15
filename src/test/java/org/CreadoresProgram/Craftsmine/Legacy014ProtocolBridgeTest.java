@@ -456,10 +456,12 @@ class Legacy014ProtocolBridgeTest {
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(423, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_70, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(420, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_80, false));
 
-        // Entidades 0.15+ degradadas < 80; WitherSkeleton (48) ya NO se degrada: es entidad nativa
-        // 0.12.1+ (Nukkit-Retro EntityWitherSkeleton NETWORK_ID=48) y debe llegar tal cual a 0.14.x
+        // Entidades 0.15+ degradadas < 80; WitherSkeleton (48) -> Skeleton (34): el cliente 0.14.x
+        // NO conoce la entidad 48 (REA en libminecraftpe014.so: la tabla de mobs del binario solo
+        // tiene "Skeleton", clase 8Skeleton con enum SkeletonType; ver testWitherSkeletonVariant)
         assertEquals(11, LegacyContentMapper.mapEntityTypeOutbound(23, LegacyProtocol.PROTOCOL_70));
         assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(46, LegacyProtocol.PROTOCOL_70));
+        assertEquals(34, LegacyContentMapper.mapEntityTypeOutbound(48, LegacyProtocol.PROTOCOL_70));
         assertEquals(32, LegacyContentMapper.mapEntityTypeOutbound(47, LegacyProtocol.PROTOCOL_70));
         assertNull(LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_70));
         assertEquals("horse.jumpStrength", LegacyContentMapper.mapAttributeNameOutbound("minecraft:horse.jump_strength", LegacyProtocol.PROTOCOL_80));
@@ -557,12 +559,15 @@ class Legacy014ProtocolBridgeTest {
                     "Item 0.15+/1.x " + d[0] + ":" + d[1] + " no debe llegar al creativo 0.14.x");
         }
         // Eggs explicitos del pedido: Horse 23 / Donkey 24 / Mule 25 / Stray 46 / Husk 47 excluidos;
-        // WitherSkeleton 48 y Witch 45 nativos conservados
+        // Witch 45 nativo conservado. WitherSkeleton 48 tambien excluido: el huevo viaja con el meta 48
+        // que el cliente 0.14.x no conoce (el fix lo representa como Skeleton 34 + metadata de variante
+        // al generarse la entidad, no via huevo de aparicion).
         assertFalse(outKeys.contains((383 << 16) | 23));
         assertFalse(outKeys.contains((383 << 16) | 24));
         assertFalse(outKeys.contains((383 << 16) | 25));
         assertFalse(outKeys.contains((383 << 16) | 46));
         assertFalse(outKeys.contains((383 << 16) | 47));
+        assertFalse(outKeys.contains((383 << 16) | 48));
         assertTrue(outKeys.contains((383 << 16) | 45));
 
         // Mismo filtrado dinamico en el protocolo mas bajo del rango (41): sin diferencias de pool
@@ -1246,5 +1251,195 @@ class Legacy014ProtocolBridgeTest {
                 assertEquals(1L, mr.readLongBE());
             }
         }
+    }
+
+    @Test
+    void testWitherSkeletonVariantMetadataFor014() {
+        // Wither Skeleton en 0.14.x (41-70): REA de libminecraftpe014.so confirma que el cliente de la
+        // era NO tiene entidad separada para el wither skeleton (tabla de mobs: Zombie..Blaze sin
+        // Witherskeleton; unica clase 8Skeleton con enum SkeletonType):
+        // - Skeleton::getSkeletonType (0x00512738) lee SynchedEntityData::getInt8(key=0x10)
+        // - Skeleton::_setSkeletonType (0x00518df0) escribe la key 0x10 (byte)
+        // - SynchedEntityData::_writeDataItem (0x004d1a58): wire = (type<<5)|(key&0x1F)
+        // Por tanto el AddEntity debe llegar con type=34 (Skeleton normal) y la metadata de variante
+        // key 0x10 (16) BYTE=1 (Wither); el esqueleto normal conserva SkeletonType=0 (no se escribe).
+        for (int proto : new int[]{41, 45, 46, 60, 70}) {
+            LegacyProtocol target = LegacyProtocol.resolve(proto);
+            LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, proto);
+            state.setPlayerEntityId(1L);
+
+            // 1) AddEntity de un WitherSkeleton v113 (type 48, sin metadata extra)
+            LegacyStream wither = LegacyStream.writer(96);
+            wither.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+            wither.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 100L);
+            wither.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 100L);
+            wither.writeUnsignedVarInt(48); // WITHER_SKELETON en v113
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+            wither.writeFloatLE(0f); // pitch escalado
+            wither.writeFloatLE(0f); // yaw escalado
+            wither.writeUnsignedVarInt(0); // sin atributos
+            wither.writeUnsignedVarInt(0); // sin metadata (Nukkit-MOT no define DATA_VARIANT para el wither)
+
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, null, state);
+            assertFalse(out.suppress(), "WitherSkeleton no debe suprimirse en 0.14.x proto=" + proto);
+            LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+            assertEquals(100L, r.readEntityRuntimeId(target));
+            assertEquals(34, r.readIntBE(), "WitherSkeleton viaja como Skeleton (34) proto=" + proto);
+            for (int i = 0; i < 6; i++) {
+                r.readFloatBE(); // pos + motion
+            }
+            r.readFloatBE(); // yaw
+            r.readFloatBE(); // pitch
+            // Metadata 0.14.x: defaults (air/leadHolder/lead) + SkeletonType=1 + terminador 0x7F + links shortBE(0)
+            byte[] meta = r.readRemaining();
+            // metadata = todo menos los 2 bytes finales de links shortBE(0)
+            byte[] metaOnly = java.util.Arrays.copyOfRange(meta, 0, meta.length - 2);
+            assertEquals(0x7F, metaOnly[metaOnly.length - 1] & 0xFF, "terminador proto=" + proto);
+            assertEquals(0x01, metaOnly[metaOnly.length - 2] & 0xFF, "valor SkeletonType=1 antes del terminador proto=" + proto);
+            assertEquals(0x10, metaOnly[metaOnly.length - 3] & 0xFF,
+                    "penultima entrada de metadata debe ser (BYTE<<5)|16=0x10 proto=" + proto);
+            parseLegacyMetadataAndAssertSkeletonType(metaOnly, proto, 1);
+
+            // 2) Esqueleto normal (34): SIN la key 16 (SkeletonType=0 no se escribe; el default del
+            // cliente 0.14.x es esqueleto normal)
+            LegacyStream skeleton = LegacyStream.writer(96);
+            skeleton.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+            skeleton.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 101L);
+            skeleton.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 101L);
+            skeleton.writeUnsignedVarInt(34);
+            skeleton.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+            skeleton.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+            skeleton.writeFloatLE(0f);
+            skeleton.writeFloatLE(0f);
+            skeleton.writeUnsignedVarInt(0);
+            skeleton.writeUnsignedVarInt(0);
+            PacketTranslator.OutboundResult skOut = PacketTranslator.translateOutbound(
+                    skeleton.toByteArray(), target, true, null, state);
+            assertFalse(skOut.suppress());
+            LegacyStream skr = LegacyStream.reader(skOut.legacyPacket(), 1, skOut.legacyPacket().length - 1);
+            assertEquals(101L, skr.readEntityRuntimeId(target));
+            assertEquals(34, skr.readIntBE(), "esqueleto normal proto=" + proto);
+            for (int i = 0; i < 6; i++) {
+                skr.readFloatBE();
+            }
+            skr.readFloatBE();
+            skr.readFloatBE();
+            byte[] skMeta = skr.readRemaining();
+            byte[] skMetaOnly = java.util.Arrays.copyOfRange(skMeta, 0, skMeta.length - 2);
+            parseLegacyMetadataAndAssertSkeletonType(skMetaOnly, proto, 0); // 0 = no debe aparecer
+
+            // 3) SetEntityData (delta) sobre el WitherSkeleton ya rastreado: la key 0x10 se re-inyecta
+            // (el servidor vanilla 0.14 la escribe en cada dump; el cliente la aplica a la variante)
+            PacketTranslator.OutboundResult deltaOut = PacketTranslator.translateOutbound(
+                    buildV113SetEntityDataOnFire(100L), target, true, null, state);
+            assertFalse(deltaOut.suppress());
+            LegacyStream dr = LegacyStream.reader(deltaOut.legacyPacket(), 1, deltaOut.legacyPacket().length - 1);
+            assertEquals(100L, dr.readEntityRuntimeId(target), "delta aplica al eid del wither proto=" + proto);
+            byte[] deltaMeta = dr.readRemaining();
+            parseLegacyMetadataAndAssertSkeletonType(deltaMeta, proto, 1);
+        }
+
+        // Aislamiento: 0.15.x (80) y 1.1.x (113) NO reciben la key de variante (NO tocar 80+)
+        for (LegacyProtocol modern : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_80, LegacyProtocol.PROTOCOL_84}) {
+            LegacyStream wither = LegacyStream.writer(96);
+            wither.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+            wither.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 100L);
+            wither.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 100L);
+            wither.writeUnsignedVarInt(48);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+            wither.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+            wither.writeFloatLE(0f);
+            wither.writeFloatLE(0f);
+            wither.writeUnsignedVarInt(0);
+            wither.writeUnsignedVarInt(0);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), modern, true);
+            assertFalse(out.suppress());
+            // En 0.15.x la entidad 48 ya es nativa: llega tal cual y SIN la metadata sintetizada
+            LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
+            assertEquals(100L, r.readEntityRuntimeId(modern));
+            assertEquals(48, r.readIntBE(), "0.15.x conserva la entidad 48 nativa (sin fix pre80)");
+            // pos + motion (6 floats BE) + yaw + pitch (2 floats BE) + modifiers intBE
+            for (int i = 0; i < 6; i++) {
+                r.readFloatBE();
+            }
+            r.readFloatBE();
+            r.readFloatBE();
+            assertEquals(0, r.readIntBE(), "modifiers intBE presentes en 0.15.x");
+            byte[] meta = r.readRemaining(); // metadata + links shortBE(0)
+            byte[] metaOnly = java.util.Arrays.copyOfRange(meta, 0, meta.length - 2);
+            String hex = java.util.HexFormat.of().formatHex(meta);
+            assertTrue(hex.endsWith("7f0000"), "terminador + links en 0.15.x");
+            assertFalse(parseLegacyMetadataHasKey16(metaOnly, modern),
+                    "0.15.x NO debe llevar SkeletonType key 0x10");
+        }
+    }
+
+    /**
+     * Parsea un dump de metadata legacy 0.14.x (formato byte (type<<5)|key hasta 0x7F) y verifica la
+     * key 16 (SkeletonType): si expected=1 debe aparecer con valor 1; si expected=0 NO debe aparecer
+     * (el cliente 0.14.x asume esqueleto normal por defecto).
+     */
+    private static void parseLegacyMetadataAndAssertSkeletonType(byte[] metadata, int proto, int expected) {
+        LegacyStream r = LegacyStream.reader(metadata);
+        boolean found = false;
+        int value = -1;
+        while (r.remaining() > 0) {
+            int b = r.readByte() & 0xFF;
+            if (b == 0x7F) {
+                break;
+            }
+            int type = (b >> 5) & 0x7;
+            int key = b & 0x1F;
+            switch (type) {
+                case LegacyContentMapper.DATA_TYPE_BYTE -> {
+                    int v = r.readByte() & 0xFF;
+                    if (key == 16) {
+                        found = true;
+                        value = v;
+                    }
+                }
+                case LegacyContentMapper.DATA_TYPE_SHORT -> r.readShortLE();
+                case LegacyContentMapper.DATA_TYPE_INT -> r.readIntLE();
+                case LegacyContentMapper.DATA_TYPE_LONG -> r.readLongLE();
+                case LegacyContentMapper.DATA_TYPE_POS -> { r.readIntLE(); r.readIntLE(); r.readIntLE(); }
+                case LegacyContentMapper.DATA_TYPE_STRING -> { int len = r.readShortLE() & 0xFFFF; r.readBytes(len); }
+                case LegacyContentMapper.DATA_TYPE_SLOT -> { r.readShortLE(); r.readByte(); r.readShortLE(); }
+                case LegacyContentMapper.DATA_TYPE_FLOAT -> r.readFloatLE();
+                default -> r.readByte();
+            }
+        }
+        if (expected == 1) {
+            assertTrue(found, "SkeletonType key 0x10 debe viajar en el dump proto=" + proto);
+            assertEquals(1, value, "SkeletonType=1 (wither) proto=" + proto);
+        } else {
+            assertFalse(found, "esqueleto normal NO debe llevar SkeletonType proto=" + proto);
+        }
+    }
+
+    /** Parsea un dump de metadata legacy (formato (type<<5)|key) y dice si aparece la key 16 (0x10). */
+    private static boolean parseLegacyMetadataHasKey16(byte[] metadata, LegacyProtocol proto) {
+        LegacyStream r = LegacyStream.reader(metadata);
+        while (r.remaining() > 0) {
+            int b = r.readByte() & 0xFF;
+            if (b == 0x7F) {
+                return false; // terminador: la key 16 no aparecio antes
+            }
+            int type = (b >> 5) & 0x7;
+            int key = b & 0x1F;
+            if (key == 16 && type == LegacyContentMapper.DATA_TYPE_BYTE) {
+                return true;
+            }
+            switch (type) {
+                case LegacyContentMapper.DATA_TYPE_BYTE -> r.readByte();
+                case LegacyContentMapper.DATA_TYPE_SHORT -> r.readShortLE();
+                case LegacyContentMapper.DATA_TYPE_INT -> r.readIntLE();
+                case LegacyContentMapper.DATA_TYPE_LONG -> r.readLongLE();
+                case LegacyContentMapper.DATA_TYPE_POS -> { r.readIntLE(); r.readIntLE(); r.readIntLE(); }
+                case LegacyContentMapper.DATA_TYPE_STRING -> { int len = r.readShortLE() & 0xFFFF; r.readBytes(len); }
+                default -> r.readByte();
+            }
+        }
+        return false;
     }
 }
