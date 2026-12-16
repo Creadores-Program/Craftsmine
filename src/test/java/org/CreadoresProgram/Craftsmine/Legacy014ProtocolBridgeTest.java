@@ -214,7 +214,7 @@ class Legacy014ProtocolBridgeTest {
         addIn.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
         addIn.writeUnsignedVarInt(0);
 
-        PacketTranslator.OutboundResult addOut = PacketTranslator.translateOutbound(addIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, state);
+        PacketTranslator.OutboundResult addOut = PacketTranslator.translateOutbound(addIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state);
         assertFalse(addOut.suppress());
         assertEquals(0x96, addOut.legacyPacket()[0] & 0xFF);
         LegacyStream addRead = LegacyStream.reader(addOut.legacyPacket(), 1, addOut.legacyPacket().length - 1);
@@ -224,7 +224,7 @@ class Legacy014ProtocolBridgeTest {
         LegacyStream remIn = LegacyStream.writer(8);
         remIn.writeByte(ProtocolInfo_v113.REMOVE_ENTITY_PACKET & 0xFF);
         remIn.writeUnsignedVarLong(42L);
-        PacketTranslator.OutboundResult remPlayerOut = PacketTranslator.translateOutbound(remIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, state);
+        PacketTranslator.OutboundResult remPlayerOut = PacketTranslator.translateOutbound(remIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state);
         assertEquals(0x97, remPlayerOut.legacyPacket()[0] & 0xFF);
         LegacyStream remRead = LegacyStream.reader(remPlayerOut.legacyPacket(), 1, remPlayerOut.legacyPacket().length - 1);
         assertEquals(42L, remRead.readLongBE());
@@ -234,7 +234,7 @@ class Legacy014ProtocolBridgeTest {
         LegacyStream remMob = LegacyStream.writer(8);
         remMob.writeByte(ProtocolInfo_v113.REMOVE_ENTITY_PACKET & 0xFF);
         remMob.writeUnsignedVarLong(99L);
-        PacketTranslator.OutboundResult remMobOut = PacketTranslator.translateOutbound(remMob.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, state);
+        PacketTranslator.OutboundResult remMobOut = PacketTranslator.translateOutbound(remMob.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state);
         assertEquals(0x99, remMobOut.legacyPacket()[0] & 0xFF);
 
         // MoveEntity -> 0x9C con entityCount=1 + floatBE yaw/headYaw/pitch
@@ -799,7 +799,7 @@ class Legacy014ProtocolBridgeTest {
         LegacySessionState state = new LegacySessionState(DUMMY_CHANNEL, null, rawProto);
         PacketTranslator.OutboundResult opened = PacketTranslator.translateOutbound(
                 v113ContainerOpen(windowId, type, 10, 64, 20, -1),
-                LegacyProtocol.resolve(rawProto), true, null, state);
+                LegacyProtocol.resolve(rawProto), true, state);
         assertFalse(opened.suppress());
         return state;
     }
@@ -904,7 +904,7 @@ class Legacy014ProtocolBridgeTest {
             }
             setc.writeUnsignedVarInt(0);
             PacketTranslator.OutboundResult res = PacketTranslator.translateOutbound(
-                    setc.toByteArray(), proto, true, null, state);
+                    setc.toByteArray(), proto, true, state);
             assertFalse(res.suppress(), "proto=" + proto);
             LegacyStream r = LegacyStream.reader(res.legacyPacket());
             r.readByte(); // pid
@@ -936,7 +936,7 @@ class Legacy014ProtocolBridgeTest {
         ss.writeVarInt(0);
         ss.writeVarInt(0);
         ss.writeByte(0);
-        assertTrue(PacketTranslator.translateOutbound(ss.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70).suppress());
+        assertTrue(PacketTranslator.translateOutbound(ss.toByteArray(), LegacyProtocol.PROTOCOL_70, true, st70).suppress());
         // slot 0 (ingrediente) SI pasa
         LegacyStream ss0 = LegacyStream.writer(32);
         ss0.writeByte(ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET & 0xFF);
@@ -946,7 +946,7 @@ class Legacy014ProtocolBridgeTest {
         ss0.writeVarInt(0); // air
         ss0.writeByte(0);
         PacketTranslator.OutboundResult ss0Res = PacketTranslator.translateOutbound(
-                ss0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+                ss0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, st70);
         assertFalse(ss0Res.suppress());
 
         // SetData: fuel (1/2) suprimido en ventana brewing < 113; BREW_TIME (0) pasa
@@ -957,7 +957,7 @@ class Legacy014ProtocolBridgeTest {
             sd.writeVarInt(property);
             sd.writeVarInt(20);
             assertTrue(PacketTranslator.translateOutbound(
-                    sd.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70).suppress(),
+                    sd.toByteArray(), LegacyProtocol.PROTOCOL_70, true, st70).suppress(),
                     "fuel property " + property);
         }
         LegacyStream sd0 = LegacyStream.writer(16);
@@ -966,7 +966,7 @@ class Legacy014ProtocolBridgeTest {
         sd0.writeVarInt(0);
         sd0.writeVarInt(400);
         PacketTranslator.OutboundResult sd0Res = PacketTranslator.translateOutbound(
-                sd0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+                sd0.toByteArray(), LegacyProtocol.PROTOCOL_70, true, st70);
         assertFalse(sd0Res.suppress());
         LegacyStream sd0r = LegacyStream.reader(sd0Res.legacyPacket());
         assertEquals(0xB8, sd0r.readByte());
@@ -984,7 +984,7 @@ class Legacy014ProtocolBridgeTest {
             f.writeVarInt(property);
             f.writeVarInt(7);
             PacketTranslator.OutboundResult fRes = PacketTranslator.translateOutbound(
-                    f.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, furnace);
+                    f.toByteArray(), LegacyProtocol.PROTOCOL_70, true, furnace);
             assertFalse(fRes.suppress(), "furnace property " + property);
         }
 
@@ -1000,7 +1000,7 @@ class Legacy014ProtocolBridgeTest {
         }
         chestC.writeUnsignedVarInt(0);
         PacketTranslator.OutboundResult chestRes = PacketTranslator.translateOutbound(
-                chestC.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, chest);
+                chestC.toByteArray(), LegacyProtocol.PROTOCOL_70, true, chest);
         assertFalse(chestRes.suppress());
         LegacyStream chr = LegacyStream.reader(chestRes.legacyPacket());
         chr.readByte();
@@ -1024,7 +1024,7 @@ class Legacy014ProtocolBridgeTest {
         sdAfter.writeVarInt(20);
         // tras cerrar la ventana brewing 11, property 1 ya no se filtra (tipo desconocido)
         PacketTranslator.OutboundResult after = PacketTranslator.translateOutbound(
-                sdAfter.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, st70);
+                sdAfter.toByteArray(), LegacyProtocol.PROTOCOL_70, true, st70);
         assertFalse(after.suppress());
     }
 
@@ -1098,7 +1098,7 @@ class Legacy014ProtocolBridgeTest {
             // StartGamePacket de Nukkit-MOT (v113): registra playerEntityId=1L
             // y escribe wireEid = -1L (0xFFFFFFFFFFFFFFFF) en 0.14.x (0x95).
             PacketTranslator.OutboundResult sgOut = PacketTranslator.translateOutbound(
-                    buildV113StartGame(1L), target, true, registry, state);
+                    buildV113StartGame(1L), target, true, state);
             assertFalse(sgOut.suppress());
             LegacyStream sgReader = LegacyStream.reader(sgOut.legacyPacket());
             assertEquals(0x95, sgReader.readByte());
@@ -1114,7 +1114,7 @@ class Legacy014ProtocolBridgeTest {
             // 0xA4 + longBE(startGameWireEid=-1L) + byte(event) = exactos 10 bytes sin VarInt data.
             for (int event : new int[]{EntityEventPacket.HURT_ANIMATION, EntityEventPacket.DEATH_ANIMATION}) {
                 PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                        buildV113EntityEvent(1L, event, 0), target, true, registry, state);
+                        buildV113EntityEvent(1L, event, 0), target, true, state);
                 assertFalse(out.suppress());
                 assertEquals(10, out.legacyPacket().length, "EntityEvent 0.14.x debe medir 10 bytes proto=" + proto);
                 LegacyStream r = LegacyStream.reader(out.legacyPacket());
@@ -1128,7 +1128,7 @@ class Legacy014ProtocolBridgeTest {
             state.trackEntity(100L, 46, 34); // Stray -> Skeleton en 0.14.x
             for (long thirdEid : new long[]{2L, 42L, 100L}) {
                 PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                        buildV113EntityEvent(thirdEid, EntityEventPacket.HURT_ANIMATION, 0), target, true, registry, state);
+                        buildV113EntityEvent(thirdEid, EntityEventPacket.HURT_ANIMATION, 0), target, true, state);
                 assertFalse(out.suppress());
                 assertEquals(10, out.legacyPacket().length);
                 LegacyStream r = LegacyStream.reader(out.legacyPacket());
@@ -1143,7 +1143,7 @@ class Legacy014ProtocolBridgeTest {
         LegacySessionState p2 = new LegacySessionState(DUMMY_CHANNEL, null, 70);
         p2.setPlayerEntityId(2L);
         PacketTranslator.OutboundResult p2Out = PacketTranslator.translateOutbound(
-                buildV113EntityEvent(2L, EntityEventPacket.HURT_ANIMATION, 0), LegacyProtocol.PROTOCOL_70, true, null, p2);
+                buildV113EntityEvent(2L, EntityEventPacket.HURT_ANIMATION, 0), LegacyProtocol.PROTOCOL_70, true, p2);
         LegacyStream p2r = LegacyStream.reader(p2Out.legacyPacket());
         assertEquals(0xA4, p2r.readByte());
         assertEquals(1L, p2r.readLongBE()); // (2 >>> 1) ^ -(2 & 1L) == 1L
@@ -1163,7 +1163,7 @@ class Legacy014ProtocolBridgeTest {
             // SetEntityMotion (knockback) al jugador local #1 -> 0xAE + intBE(1) + longBE(-1L) + Vector3BE = 25 bytes
             byte[] selfMotion = buildV113SetEntityMotion(1L, 0.25f, 0.40f, -0.15f);
             PacketTranslator.OutboundResult selfMotionOut = PacketTranslator.translateOutbound(
-                    selfMotion, target, true, null, state);
+                    selfMotion, target, true, state);
             assertFalse(selfMotionOut.suppress());
             assertEquals(25, selfMotionOut.legacyPacket().length, "0xAE debe incluir count=1 (25B) proto=" + proto);
             LegacyStream smr = LegacyStream.reader(selfMotionOut.legacyPacket());
@@ -1179,7 +1179,7 @@ class Legacy014ProtocolBridgeTest {
             LegacySessionState stateP2 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
             stateP2.setPlayerEntityId(2L);
             LegacyStream p2mr = LegacyStream.reader(PacketTranslator.translateOutbound(
-                    buildV113SetEntityMotion(2L, 0.1f, 0.35f, -0.1f), target, true, null, stateP2).legacyPacket());
+                    buildV113SetEntityMotion(2L, 0.1f, 0.35f, -0.1f), target, true, stateP2).legacyPacket());
             assertEquals(0xAE, p2mr.readByte());
             assertEquals(1, p2mr.readIntBE());
             assertEquals(1L, p2mr.readLongBE());
@@ -1187,7 +1187,7 @@ class Legacy014ProtocolBridgeTest {
             LegacySessionState stateP3 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
             stateP3.setPlayerEntityId(3L);
             LegacyStream p3mr = LegacyStream.reader(PacketTranslator.translateOutbound(
-                    buildV113SetEntityMotion(3L, 0.1f, 0.35f, -0.1f), target, true, null, stateP3).legacyPacket());
+                    buildV113SetEntityMotion(3L, 0.1f, 0.35f, -0.1f), target, true, stateP3).legacyPacket());
             assertEquals(0xAE, p3mr.readByte());
             assertEquals(1, p3mr.readIntBE());
             assertEquals(-2L, p3mr.readLongBE());
@@ -1195,7 +1195,7 @@ class Legacy014ProtocolBridgeTest {
             // SetEntityMotion a tercera entidad -> intBE(1) + eid 42L (25 bytes)
             byte[] mobMotion = buildV113SetEntityMotion(42L, 0.1f, 0.35f, 0.1f);
             PacketTranslator.OutboundResult mobMotionOut = PacketTranslator.translateOutbound(
-                    mobMotion, target, true, null, state);
+                    mobMotion, target, true, state);
             assertEquals(25, mobMotionOut.legacyPacket().length);
             LegacyStream mmr = LegacyStream.reader(mobMotionOut.legacyPacket());
             assertEquals(0xAE, mmr.readByte());
@@ -1213,13 +1213,13 @@ class Legacy014ProtocolBridgeTest {
 
         // SetEntityData (0x27 -> 0xAD) al jugador local -> wireEid = -1L; tercera entidad -> 42L
         PacketTranslator.OutboundResult selfDataOut = PacketTranslator.translateOutbound(
-                buildV113SetEntityDataOnFire(1L), LegacyProtocol.PROTOCOL_70, true, null, state);
+                buildV113SetEntityDataOnFire(1L), LegacyProtocol.PROTOCOL_70, true, state);
         LegacyStream sdr = LegacyStream.reader(selfDataOut.legacyPacket());
         assertEquals(0xAD, sdr.readByte());
         assertEquals(-1L, sdr.readLongBE());
 
         PacketTranslator.OutboundResult mobDataOut = PacketTranslator.translateOutbound(
-                buildV113SetEntityDataOnFire(42L), LegacyProtocol.PROTOCOL_70, true, null, state);
+                buildV113SetEntityDataOnFire(42L), LegacyProtocol.PROTOCOL_70, true, state);
         LegacyStream mdr = LegacyStream.reader(mobDataOut.legacyPacket());
         assertEquals(0xAD, mdr.readByte());
         assertEquals(42L, mdr.readLongBE());
@@ -1231,13 +1231,13 @@ class Legacy014ProtocolBridgeTest {
                 LegacyProtocol.PROTOCOL_80, LegacyProtocol.PROTOCOL_84,
                 LegacyProtocol.PROTOCOL_91, LegacyProtocol.PROTOCOL_105}) {
             PacketTranslator.OutboundResult rEv = PacketTranslator.translateOutbound(
-                    hurt, modernLegacy, true, null, state);
+                    hurt, modernLegacy, true, state);
             LegacyStream er = LegacyStream.reader(rEv.legacyPacket());
             er.readByte();
             assertEquals(1L, er.readEntityRuntimeId(modernLegacy), "eid intacto para " + modernLegacy);
 
             PacketTranslator.OutboundResult rMo = PacketTranslator.translateOutbound(
-                    selfMotion, modernLegacy, true, null, state);
+                    selfMotion, modernLegacy, true, state);
             if (!modernLegacy.isBefore90()) {
                 // 90+: sin prefijo int32BE count
                 LegacyStream mr = LegacyStream.reader(rMo.legacyPacket());
@@ -1281,7 +1281,7 @@ class Legacy014ProtocolBridgeTest {
             wither.writeUnsignedVarInt(0); // sin atributos
             wither.writeUnsignedVarInt(0); // sin metadata (Nukkit-MOT no define DATA_VARIANT para el wither)
 
-            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, null, state);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, state);
             assertFalse(out.suppress(), "WitherSkeleton no debe suprimirse en 0.14.x proto=" + proto);
             LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
             assertEquals(100L, r.readEntityRuntimeId(target));
@@ -1315,7 +1315,7 @@ class Legacy014ProtocolBridgeTest {
             skeleton.writeUnsignedVarInt(0);
             skeleton.writeUnsignedVarInt(0);
             PacketTranslator.OutboundResult skOut = PacketTranslator.translateOutbound(
-                    skeleton.toByteArray(), target, true, null, state);
+                    skeleton.toByteArray(), target, true, state);
             assertFalse(skOut.suppress());
             LegacyStream skr = LegacyStream.reader(skOut.legacyPacket(), 1, skOut.legacyPacket().length - 1);
             assertEquals(101L, skr.readEntityRuntimeId(target));
@@ -1332,7 +1332,7 @@ class Legacy014ProtocolBridgeTest {
             // 3) SetEntityData (delta) sobre el WitherSkeleton ya rastreado: la key 0x10 se re-inyecta
             // (el servidor vanilla 0.14 la escribe en cada dump; el cliente la aplica a la variante)
             PacketTranslator.OutboundResult deltaOut = PacketTranslator.translateOutbound(
-                    buildV113SetEntityDataOnFire(100L), target, true, null, state);
+                    buildV113SetEntityDataOnFire(100L), target, true, state);
             assertFalse(deltaOut.suppress());
             LegacyStream dr = LegacyStream.reader(deltaOut.legacyPacket(), 1, deltaOut.legacyPacket().length - 1);
             assertEquals(100L, dr.readEntityRuntimeId(target), "delta aplica al eid del wither proto=" + proto);
@@ -1405,7 +1405,7 @@ class Legacy014ProtocolBridgeTest {
             wither.writeUnsignedVarInt(0); // sin atributos
             wither.writeUnsignedVarInt(0); // sin metadata
 
-            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, null, state);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(wither.toByteArray(), target, true, state);
             assertFalse(out.suppress(), "Wither no debe suprimirse en 0.14.x proto=" + proto);
             LegacyStream r = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
             assertEquals(200L, r.readEntityRuntimeId(target));
@@ -1426,7 +1426,7 @@ class Legacy014ProtocolBridgeTest {
 
             // 3) SetEntityData (delta) sobre el Wither ya rastreado: la key 0x10=1 se re-inyecta
             PacketTranslator.OutboundResult deltaOut = PacketTranslator.translateOutbound(
-                    buildV113SetEntityDataOnFire(200L), target, true, null, state);
+                    buildV113SetEntityDataOnFire(200L), target, true, state);
             assertFalse(deltaOut.suppress());
             LegacyStream dr = LegacyStream.reader(deltaOut.legacyPacket(), 1, deltaOut.legacyPacket().length - 1);
             assertEquals(200L, dr.readEntityRuntimeId(target), "delta aplica al eid del wither proto=" + proto);

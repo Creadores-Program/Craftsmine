@@ -150,7 +150,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113SleepFlagDelta(7L), target, true, null, null);
+                    buildV113SleepFlagDelta(7L), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0xAD, r.readByte());
@@ -171,7 +171,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P015) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113SleepFlagDelta(7L), target, true, null, null);
+                    buildV113SleepFlagDelta(7L), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0x22, r.readByte());
@@ -191,7 +191,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113BedPosDelta(7L), target, true, null, null);
+                    buildV113BedPosDelta(7L), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0xAD, r.readByte());
@@ -212,7 +212,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P015) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113BedPosDelta(7L), target, true, null, null);
+                    buildV113BedPosDelta(7L), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0x22, r.readByte());
@@ -237,7 +237,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113SleepSetEntityData(7L, true, true), target, true, null, null);
+                    buildV113SleepSetEntityData(7L, true, true), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0xAD, r.readByte());   // SET_ENTITY_DATA_PACKET 0.14.x
@@ -280,7 +280,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P014) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113SleepSetEntityData(7L, false, false), target, true, null, null);
+                    buildV113SleepSetEntityData(7L, false, false), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0xAD, r.readByte());
@@ -312,7 +312,7 @@ class SleepMetadataOutboundTest {
         for (int proto : P015) {
             LegacyProtocol target = LegacyProtocol.resolve(proto);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    buildV113SleepSetEntityData(7L, false, false), target, true, null, null);
+                    buildV113SleepSetEntityData(7L, false, false), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0x22, r.readByte());
@@ -353,7 +353,7 @@ class SleepMetadataOutboundTest {
             wc.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_INT);
             wc.writeVarInt((0 << 16) + (255 << 8) + 0); // verde, como Entity.java:1208 (r<<16)+(g<<8)+b
             PacketTranslator.OutboundResult outC = PacketTranslator.translateOutbound(
-                    wc.toByteArray(), target, true, null, null);
+                    wc.toByteArray(), target, true, null);
             assertFalse(outC.suppress());
             LegacyStream rc = LegacyStream.reader(outC.legacyPacket());
             assertEquals(0xAD, rc.readByte());
@@ -378,7 +378,7 @@ class SleepMetadataOutboundTest {
             wa.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
             wa.writeByte(1);            // ambient
             PacketTranslator.OutboundResult outA = PacketTranslator.translateOutbound(
-                    wa.toByteArray(), target, true, null, null);
+                    wa.toByteArray(), target, true, null);
             assertFalse(outA.suppress());
             LegacyStream ra = LegacyStream.reader(outA.legacyPacket());
             assertEquals(0xAD, ra.readByte());
@@ -405,7 +405,7 @@ class SleepMetadataOutboundTest {
             wc.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_INT);
             wc.writeVarInt(65280);
             PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                    wc.toByteArray(), target, true, null, null);
+                    wc.toByteArray(), target, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             assertEquals(0x22, r.readByte());
@@ -443,7 +443,7 @@ class SleepMetadataOutboundTest {
         w.writeVarLong(-1L);
 
         PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                w.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, null);
+                w.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null);
         assertFalse(out.suppress());
         LegacyStream r = LegacyStream.reader(out.legacyPacket());
         assertEquals(0xAD, r.readByte());

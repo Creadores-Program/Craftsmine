@@ -1,10 +1,6 @@
 package org.CreadoresProgram.Craftsmine;
 
-import cn.nukkit.Player;
-import cn.nukkit.entity.data.Skin;
 import cn.nukkit.plugin.PluginBase;
-
-import java.util.Locale;
 
 import org.CreadoresProgram.Craftsmine.api.CraftsmineAPI;
 import org.CreadoresProgram.Craftsmine.command.CraftsmineCommand;
@@ -57,14 +53,6 @@ public final class CraftsmineNKMPlugin extends PluginBase {
         getServer().getPluginManager().registerEvents(
                 new CraftsmineListener(sessionRegistry, craftsmineLogger), this
         );
-        for (Player online : getServer().getOnlinePlayers().values()) {
-            Skin skin = online.getSkin();
-            if (skin != null && skin.getSkinData() != null && skin.getSkinData().data != null) {
-                String skinId = skin.getSkinId();
-                boolean slim = skinId != null && skinId.toLowerCase(Locale.ROOT).contains("slim");
-                sessionRegistry.cacheSkin(online.getUniqueId(), online.getName(), skinId, skin.getSkinData().data, slim);
-            }
-        }
         getServer().getCommandMap().register(
                 "craftsmine",
                 new CraftsmineCommand(this, craftsmineConfig, craftsmineLogger, sessionRegistry, metrics)

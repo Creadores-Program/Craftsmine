@@ -788,7 +788,7 @@ class ProtocolBridgeTest {
         shulker.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_INT);
         shulker.writeVarInt(16);
         PacketTranslator.OutboundResult shulkerOut = PacketTranslator.translateOutbound(
-                shulker.toByteArray(), LegacyProtocol.PROTOCOL_84, true, registry, state
+                shulker.toByteArray(), LegacyProtocol.PROTOCOL_84, true, state
         );
         assertFalse(shulkerOut.suppress());
         LegacyStream sr = LegacyStream.reader(shulkerOut.legacyPacket());
@@ -816,7 +816,7 @@ class ProtocolBridgeTest {
         hurtEv.writeByte(ProtocolInfo_v113.ENTITY_EVENT_PACKET & 0xFF);
         hurtEv.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 100L);
         hurtEv.writeByte(2);
-        assertFalse(PacketTranslator.translateOutbound(hurtEv.toByteArray(), LegacyProtocol.PROTOCOL_84, true, registry, state).suppress());
+        assertFalse(PacketTranslator.translateOutbound(hurtEv.toByteArray(), LegacyProtocol.PROTOCOL_84, true, state).suppress());
 
         // Nube AreaEffectCloud (95) sigue suprimiendose
         LegacyStream aec = LegacyStream.writer(64);
@@ -830,7 +830,7 @@ class ProtocolBridgeTest {
         aec.writeFloatLE(0f);
         aec.writeUnsignedVarInt(0);
         aec.writeUnsignedVarInt(0);
-        assertTrue(PacketTranslator.translateOutbound(aec.toByteArray(), LegacyProtocol.PROTOCOL_84, true, registry, state).suppress());
+        assertTrue(PacketTranslator.translateOutbound(aec.toByteArray(), LegacyProtocol.PROTOCOL_84, true, state).suppress());
 
         // 2) Zombie (32) en 0.15.10 incluye modifiers(intBE 0) y metadata 0.15 + terminador 0x7F
         LegacyStream zombie = LegacyStream.writer(96);
@@ -950,7 +950,7 @@ class ProtocolBridgeTest {
     }
 
     @Test
-    void bridgesSoundsMoveRotationSkinsEntityLinksAndUseItemFace() {
+    void bridgesSoundsMoveRotationEntityLinksAndUseItemFace() {
         // 1) LevelSoundEvent SHOOT (20) en 0.15.10 -> LevelEvent (0x16) id 1002
         LegacyStream sndV113 = LegacyStream.writer(32);
         sndV113.writeByte(ProtocolInfo_v113.LEVEL_SOUND_EVENT_PACKET & 0xFF);
@@ -989,12 +989,7 @@ class ProtocolBridgeTest {
         linkV113.writeByte(1);
         assertTrue(PacketTranslator.translateOutbound(linkV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true).suppress());
 
-        // 4) Downsample skin HD 128x128 (65536B) -> 64x64 (16384B) para 0.15.10 (< 100)
-        byte[] hdSkin = new byte[128 * 128 * 4];
-        byte[] safeSkin = LegacyContentMapper.normalizeSkinData(hdSkin, LegacyProtocol.PROTOCOL_84);
-        assertEquals(Skin.DOUBLE_SKIN_SIZE, safeSkin.length);
-
-        // 5) MoveEntityAbsolutePacket rotacion 110..112 vs 0.15.x
+        // 4) MoveEntityAbsolutePacket rotacion 110..112 vs 0.15.x
         LegacyStream moveEntV113 = LegacyStream.writer(24);
         moveEntV113.writeByte(ProtocolInfo_v113.MOVE_ENTITY_PACKET & 0xFF);
         moveEntV113.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 9L);
@@ -1013,7 +1008,7 @@ class ProtocolBridgeTest {
         assertTrue(m110.readBoolean());
         assertTrue(m110.readBoolean());
 
-        // 6) UseItemPacket inbound 0.15.10 con face=0xFF (-1 lanzar/usar en el aire)
+        // 5) UseItemPacket inbound 0.15.10 con face=0xFF (-1 lanzar/usar en el aire)
         LegacyStream useAir = LegacyStream.writer(64);
         useAir.writeByte(0x1f);
         useAir.writeBlockPosition(LegacyProtocol.PROTOCOL_84, 0, 0, 0);
@@ -1226,7 +1221,7 @@ class ProtocolBridgeTest {
     }
 
     @Test
-    void sanitizesWarpedForestNetherChunksAndInjectsRealPlayerSkins() {
+    void sanitizesWarpedForestNetherChunksAndPassesPlayerListSkinsThrough() {
         // 1) Chunk del Nether (Warped Forest biome 180 + bloque 250 wrapped de 506 y 223 de 479)
         LegacyStream chunkPayload = LegacyStream.writer(16384);
         chunkPayload.writeByte(1);
@@ -1268,12 +1263,12 @@ class ProtocolBridgeTest {
         int biomeOffset105 = 1 + 1 + 4096 + 2048 + 2048 + 2048 + 512;
         assertEquals(8, raw105[biomeOffset105] & 0xFF);
 
-        // 2) Skin real cacheada (64x64 Slim = 16384B) restaura el skin de Steve de 8192B en PlayerListPacket
-        SessionProtocolRegistry registry = new SessionProtocolRegistry();
+        // 2) PlayerListPacket: la skin viaja SIN tocar (Nukkit-MOT la gestiona nativamente):
+        //    el traductor solo re-serializa la estructura que espera 0.15 (< 90: shortBE+bytes)
+        //    y ni el skinId ni los bytes RGBA se sustituyen, filtran ni reescalan.
         UUID targetUuid = UUID.randomUUID();
-        byte[] customPixels = new byte[Skin.DOUBLE_SKIN_SIZE];
-        Arrays.fill(customPixels, (byte) 0x42);
-        registry.cacheSkin(targetUuid, "OtroJugador", "Standard_CustomSlim", customPixels, true);
+        byte[] coreSkin = new byte[Skin.DOUBLE_SKIN_SIZE];
+        Arrays.fill(coreSkin, (byte) 0x42);
 
         LegacyStream pl = LegacyStream.writer(10000);
         pl.writeByte(ProtocolInfo_v113.PLAYER_LIST_PACKET & 0xFF);
@@ -1282,14 +1277,14 @@ class ProtocolBridgeTest {
         pl.writeUUID(targetUuid);
         pl.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 77L);
         pl.writeString(LegacyProtocol.PROTOCOL_113, "OtroJugador");
-        pl.writeString(LegacyProtocol.PROTOCOL_113, "Standard_Custom");
-        pl.writeByteArray(LegacyProtocol.PROTOCOL_113, new byte[Skin.SINGLE_SKIN_SIZE]); // Steve degradado por v113
+        pl.writeString(LegacyProtocol.PROTOCOL_113, "MiSkinCustom"); // skinId propio: no debe sustituirse
+        pl.writeByteArray(LegacyProtocol.PROTOCOL_113, coreSkin);
         pl.writeString(LegacyProtocol.PROTOCOL_113, "");
         pl.writeString(LegacyProtocol.PROTOCOL_113, "");
         pl.writeString(LegacyProtocol.PROTOCOL_113, "");
 
         PacketTranslator.OutboundResult plOut = PacketTranslator.translateOutbound(
-                pl.toByteArray(), LegacyProtocol.PROTOCOL_84, true, registry, null
+                pl.toByteArray(), LegacyProtocol.PROTOCOL_84, true
         );
         LegacyStream plr = LegacyStream.reader(plOut.legacyPacket());
         assertEquals(0x38, plr.readByte());
@@ -1298,10 +1293,14 @@ class ProtocolBridgeTest {
         assertEquals(targetUuid, plr.readUUID());
         assertEquals(77L, plr.readEntityUniqueId(LegacyProtocol.PROTOCOL_84));
         assertEquals("OtroJugador", plr.readString(LegacyProtocol.PROTOCOL_84));
-        assertEquals("Standard_CustomSlim", plr.readString(LegacyProtocol.PROTOCOL_84));
-        byte[] outSkin = plr.readBytes(plr.readShortBE());
-        assertEquals(Skin.DOUBLE_SKIN_SIZE, outSkin.length);
+        // El skinId viaja tal cual lo envia el nucleo (sin convencion Standard_Custom*)
+        assertEquals("MiSkinCustom", plr.readString(LegacyProtocol.PROTOCOL_84));
+        // Los bytes de la skin viajan intactos: 16384B -> shortBE 16384 + mismo contenido
+        int skinLen = plr.readShortBE();
+        assertEquals(Skin.DOUBLE_SKIN_SIZE, skinLen);
+        byte[] outSkin = plr.readBytes(skinLen);
         assertEquals((byte) 0x42, outSkin[0]);
+        assertEquals((byte) 0x42, outSkin[skinLen - 1]);
     }
 
     @Test
@@ -1858,7 +1857,7 @@ class ProtocolBridgeTest {
         state.setPlayerEntityId(playerEid);
         state.trackEntity(playerEid, 0, 0);
         PacketTranslator.OutboundResult outTracked = PacketTranslator.translateOutbound(
-                v113.getBuffer(), LegacyProtocol.PROTOCOL_84, false, registry, state
+                v113.getBuffer(), LegacyProtocol.PROTOCOL_84, false, state
         );
         assertFalse(outTracked.suppress());
         // La traduccion con estado debe producir el mismo eid (sin corromper por lookup fallido)
