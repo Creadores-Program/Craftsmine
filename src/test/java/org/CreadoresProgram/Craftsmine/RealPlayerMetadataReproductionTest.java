@@ -120,7 +120,7 @@ class RealPlayerMetadataReproductionTest {
         Map<Integer, int[]> lastKeys = null;
         for (int proto : protocols) {
             LegacyProtocol dst = LegacyProtocol.resolve(proto);
-            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(v113, dst, true, null, null);
+            PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(v113, dst, true, null);
             assertFalse(out.suppress());
             LegacyStream r = LegacyStream.reader(out.legacyPacket());
             StringBuilder log = new StringBuilder();

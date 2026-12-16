@@ -36,9 +36,8 @@ public final class SetEntityLinkOutbound {
 
     public static PacketTranslator.OutboundResult translate(byte[] v113Packet, LegacyProtocol dst, LegacySessionState state) {
         if (v113Packet == null || v113Packet.length < 2 || !dst.isBefore90()) {
-            // Rango 90-112 (o payload invalido): despacho general, que ya preserva los ids
-            // (null registry es seguro: solo lo usa translatePlayerListOutbound con null-check).
-            return PacketTranslator.translateOutbound(v113Packet, dst, false, null, state);
+            // Rango 90-112 (o payload invalido): despacho general, que ya preserva los ids.
+            return PacketTranslator.translateOutbound(v113Packet, dst, false, state);
         }
         // IDs por familia (Multiversion-014 legacy/p70 Info.php:71 = 0xaf;
         // legacy/p84 Info.php:73 = 0x24; MySoft PacketsIds81.php = 0x24).

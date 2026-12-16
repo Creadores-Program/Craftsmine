@@ -1,8 +1,5 @@
 package org.CreadoresProgram.Craftsmine.protocol;
 
-import cn.nukkit.Player;
-import cn.nukkit.Server;
-import cn.nukkit.entity.data.Skin;
 import cn.nukkit.network.protocol.TextPacket;
 import cn.nukkit.network.protocol.v113.ProtocolInfo_v113;
 
@@ -14,14 +11,15 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
 
-import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.EntitySpawnInfo;
 import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySessionState;
-import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.SkinSnapshot;
 
 /**
  * Traductor de paquetes bidireccional entre los protocolos legados 41-112 y el protocolo canonico
- * 113 (v1_1_0) de Nukkit-MOT, con parches completos de entidades, bloques, items, NBT, skins y sonidos.
+ * 113 (v1_1_0) de Nukkit-MOT, con parches completos de entidades, bloques, items, NBT y sonidos.
+ * Las skins NUNCA se interceptan ni reemplazan: Nukkit-MOT las gestiona de forma nativa y el
+ * traductor solo serializa la estructura de skin que espera cada protocolo, byte a byte igual
+ * a como la envia el nucleo.
  */
 public final class PacketTranslator {
 
@@ -231,17 +229,17 @@ public final class PacketTranslator {
      * Traduce un sub-paquete saliente desde v113 canonico hacia el protocolo del cliente legado.
      */
     public static OutboundResult translateOutbound(byte[] v113Packet, LegacyProtocol target, boolean bypassResourcePacks015) {
-        return translateOutbound(v113Packet, target, bypassResourcePacks015, null, null);
+        return translateOutbound(v113Packet, target, bypassResourcePacks015, null);
     }
 
     /**
-     * Traduce un sub-paquete saliente desde v113 canonico hacia el protocolo legado usando cache de skins y estado de sesion.
+     * Traduce un sub-paquete saliente desde v113 canonico hacia el protocolo legado usando estado de sesion.
+     * Las skins viajan sin tocar: solo se re-serializa la estructura que espera cada protocolo.
      */
     public static OutboundResult translateOutbound(
             byte[] v113Packet,
             LegacyProtocol target,
             boolean bypassResourcePacks015,
-            SessionProtocolRegistry registry,
             LegacySessionState state
     ) {
         if (v113Packet == null || v113Packet.length == 0) {
@@ -369,7 +367,7 @@ public final class PacketTranslator {
                 yield translateChangeDimensionOutbound(payload, target);
             }
             case 0x3e -> translateSetPlayerGameTypeOutbound(payload, target);
-            case 0x3f -> translatePlayerListOutbound(payload, target, registry);
+            case 0x3f -> translatePlayerListOutbound(payload, target);
             case 0x42 -> translateSpawnExperienceOrbOutbound(payload, target);
             case 0x46 -> translateChunkRadiusUpdatedOutbound(payload, target);
             case 0x49 -> translateGameRulesChangedOutbound(payload, target);
@@ -3196,7 +3194,13 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
-    private static byte[] translatePlayerListOutbound(byte[] payload, LegacyProtocol dst, SessionProtocolRegistry registry) {
+    /**
+     * Traduce la estructura del PlayerListPacket v113 hacia el formato legado (&lt; 110).
+     * Las skins viajan SIN tocar (Nukkit-MOT las gestiona de forma nativa): skinId y bytes
+     * RGBA se copian tal cual del nucleo; solo cambia la serializacion (shortBE para &lt; 90,
+     * bytearray para 90-109). Sin restauracion de skins cacheadas, sin reescalado.
+     */
+    private static byte[] translatePlayerListOutbound(byte[] payload, LegacyProtocol dst) {
         if (!dst.isBefore110()) {
             return payload;
         }
@@ -3229,61 +3233,18 @@ public final class PacketTranslator {
                     in.readString(LegacyProtocol.PROTOCOL_113);
                 }
 
-                // Nukkit-MOT BinaryStream.putSkin convierte a Steve si rawSkin != 8192B en v113;
-                // restaurar la skin real cacheada del jugador (64x64 / HD / slim) antes de normalizar.
-                SkinSnapshot realSnap = resolveRealPlayerSkin(uuid, name, registry);
-                boolean slim = skinId.toLowerCase(Locale.ROOT).contains("slim");
-                if (realSnap != null && realSnap.skinData() != null && realSnap.skinData().length > 0) {
-                    rawSkin = realSnap.skinData();
-                    slim = realSnap.slim();
-                }
-
-                String mappedSkinId = slim ? "Standard_CustomSlim" : "Standard_Custom";
-                byte[] safeSkin = LegacyContentMapper.normalizeSkinData(rawSkin, dst);
-
                 out.writeEntityUniqueId(dst, eid);
                 out.writeString(dst, name);
-                out.writeString(dst, mappedSkinId);
+                out.writeString(dst, skinId);
                 if (dst.isBefore90()) {
-                    out.writeShortBE(safeSkin.length);
-                    out.writeBytes(safeSkin);
+                    out.writeShortBE(rawSkin.length);
+                    out.writeBytes(rawSkin);
                 } else {
-                    out.writeByteArray(dst, safeSkin);
+                    out.writeByteArray(dst, rawSkin);
                 }
             }
         }
         return out.toByteArray();
-    }
-
-    private static SkinSnapshot resolveRealPlayerSkin(UUID uuid, String name, SessionProtocolRegistry registry) {
-        if (registry != null) {
-            SkinSnapshot cached = registry.getSkin(uuid, name);
-            if (cached != null) {
-                return cached;
-            }
-        }
-        try {
-            Server server = Server.getInstance();
-            if (server != null) {
-                Player target = null;
-                if (uuid != null) {
-                    target = server.getOnlinePlayers().get(uuid);
-                }
-                if (target == null && name != null && !name.isBlank()) {
-                    target = server.getPlayerExact(name);
-                }
-                if (target != null && target.getSkin() != null) {
-                    Skin skin = target.getSkin();
-                    if (skin.getSkinData() != null && skin.getSkinData().data != null && skin.getSkinData().data.length > 0) {
-                        boolean slim = skin.getSkinId() != null
-                                && skin.getSkinId().toLowerCase(Locale.ROOT).contains("slim");
-                        return new SkinSnapshot(skin.getSkinId(), skin.getSkinData().data, slim);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
     }
 
     private static byte[] translateSpawnExperienceOrbOutbound(byte[] payload, LegacyProtocol dst) {
@@ -3602,8 +3563,9 @@ public final class PacketTranslator {
             in.readString(LegacyProtocol.PROTOCOL_41); // clientSecret (sin uso en v113)
         }
         String skinName = in.remaining() >= 2 ? in.readString(LegacyProtocol.PROTOCOL_41) : "Standard_Custom";
+        // La skin del cliente legado se copia byte a byte al JWT de login v113: sin
+        // reescalado ni alteracion de bytes (Nukkit-MOT gestiona las skins nativamente).
         byte[] rawSkin = readPre80SkinBytes(in);
-        byte[] safeSkin = LegacyContentMapper.normalizeSkinData(rawSkin, LegacyProtocol.PROTOCOL_113);
         String safeUsername = (username == null || username.isBlank()) ? "Jugador" : username;
         String safeSkinId = (skinName == null || skinName.isBlank()) ? "Standard_Custom" : skinName;
 
@@ -3625,7 +3587,7 @@ public final class PacketTranslator {
         String chainJwt = buildUnpaddedBase64Jwt(chainPayload.toString());
         byte[] chainWrapper = ("{\"chain\":[\"" + chainJwt + "\"]}").getBytes(StandardCharsets.UTF_8);
 
-        String skinB64 = java.util.Base64.getEncoder().encodeToString(safeSkin);
+        String skinB64 = java.util.Base64.getEncoder().encodeToString(rawSkin);
         StringBuilder skinPayload = new StringBuilder(skinB64.length() + 192);
         skinPayload.append("{\"ClientRandomId\":").append(clientId)
                 .append(",\"ServerAddress\":");

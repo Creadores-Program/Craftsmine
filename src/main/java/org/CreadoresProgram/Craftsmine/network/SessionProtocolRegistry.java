@@ -4,7 +4,6 @@ import cn.nukkit.Player;
 import io.netty.channel.ChannelId;
 
 import java.net.SocketAddress;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Locale;
@@ -15,13 +14,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
 
 /**
- * Registro concurrente de sesiones legadas activas (Protocolo 80 - 112),
- * estado de entidades por sesion y cache de skins reales de jugadores.
+ * Registro concurrente de sesiones legadas activas (Protocolo 80 - 112)
+ * y estado de entidades por sesion.
  */
 public final class SessionProtocolRegistry {
-
-    public record SkinSnapshot(String skinId, byte[] skinData, boolean slim) {
-    }
 
     public record EntitySpawnInfo(int rawType, int mappedType) {
         public boolean isReplaced() {
@@ -188,8 +184,6 @@ public final class SessionProtocolRegistry {
 
     private final Map<ChannelId, LegacySessionState> byChannel = new ConcurrentHashMap<>();
     private final Map<String, LegacySessionState> byUsername = new ConcurrentHashMap<>();
-    private final Map<UUID, SkinSnapshot> playerSkins = new ConcurrentHashMap<>();
-    private final Map<String, SkinSnapshot> playerSkinsByName = new ConcurrentHashMap<>();
 
     public LegacySessionState registerOrUpdate(ChannelId channelId, SocketAddress remote, int rawProtocol, String username) {
         LegacySessionState state = byChannel.compute(channelId, (id, existing) -> {
@@ -228,45 +222,6 @@ public final class SessionProtocolRegistry {
         return removed;
     }
 
-    public void cacheSkin(UUID uuid, String username, String skinId, byte[] skinData, boolean slim) {
-        if (skinData == null || skinData.length == 0) {
-            return;
-        }
-        SkinSnapshot snap = new SkinSnapshot(
-                skinId == null || skinId.isBlank() ? (slim ? "Standard_CustomSlim" : "Standard_Custom") : skinId,
-                Arrays.copyOf(skinData, skinData.length),
-                slim
-        );
-        if (uuid != null) {
-            playerSkins.put(uuid, snap);
-        }
-        if (username != null && !username.isBlank()) {
-            playerSkinsByName.put(username.toLowerCase(Locale.ROOT), snap);
-        }
-    }
-
-    public SkinSnapshot getSkin(UUID uuid, String username) {
-        if (uuid != null) {
-            SkinSnapshot byUuid = playerSkins.get(uuid);
-            if (byUuid != null) {
-                return byUuid;
-            }
-        }
-        if (username != null && !username.isBlank()) {
-            return playerSkinsByName.get(username.toLowerCase(Locale.ROOT));
-        }
-        return null;
-    }
-
-    public void removeCachedSkin(UUID uuid, String username) {
-        if (uuid != null) {
-            playerSkins.remove(uuid);
-        }
-        if (username != null && !username.isBlank()) {
-            playerSkinsByName.remove(username.toLowerCase(Locale.ROOT));
-        }
-    }
-
     public Collection<LegacySessionState> getActiveSessions() {
         return Collections.unmodifiableCollection(byChannel.values());
     }
@@ -274,7 +229,5 @@ public final class SessionProtocolRegistry {
     public void clear() {
         byChannel.clear();
         byUsername.clear();
-        playerSkins.clear();
-        playerSkinsByName.clear();
     }
 }

@@ -128,7 +128,7 @@ class InteractAttackCreativeRegressionTest {
         state.setPlayerEntityId(77L); // el eid de la victima COINCIDE con el del jugador local
 
         PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                hurtV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true, null, state
+                hurtV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true, state
         );
         assertFalse(out.suppress());
         byte[] legacy = out.legacyPacket();
@@ -159,7 +159,7 @@ class InteractAttackCreativeRegressionTest {
         state.setPlayerEntityId(77L);
 
         PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                hurtV113.toByteArray(), LegacyProtocol.PROTOCOL_70, true, null, state
+                hurtV113.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state
         );
         assertFalse(out.suppress());
         LegacyStream reader = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
@@ -180,7 +180,7 @@ class InteractAttackCreativeRegressionTest {
         swingV113.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 55L);
 
         PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
-                swingV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true, null, null
+                swingV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true, null
         );
         assertFalse(out.suppress());
         byte[] legacy = out.legacyPacket();

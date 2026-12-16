@@ -15,7 +15,6 @@ import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySes
  * - Entidades / mobs / proyectiles (downgrade o supresion si no existen en el cliente)
  * - Metadatos de entidades (0.15.x key map 0..24 + byte flags, 90..109 flag shifts)
  * - Sonidos (LevelSoundEvent y puente LevelSound -> LevelEvent en 0.15.x), particulas y eventos
- * - Skins RGBA (downscale 128x128 / 128x64 -> 64x64 para < 100)
  */
 public final class LegacyContentMapper {
 
@@ -1493,72 +1492,6 @@ public final class LegacyContentMapper {
             out.writeVarInt(data);
         }
         return PacketTranslator.OutboundResult.forward(out.toByteArray());
-    }
-
-    // =========================================================================
-    // 6. Normalizacion de Skins RGBA (128x128 -> 64x64 para <= 0.16)
-    // =========================================================================
-
-    /**
-     * Garantiza que los bytes RGBA de la skin tengan un tamano valido para clientes legados:
-     * En < 100 (0.15.x - 0.16.x) solo existen 64x32 (8192 B) y 64x64 (16384 B).
-     * Un skin HD 128x128 (65536 B) desbordaria writeShortBE en 0.15.x y crashearia el cliente.
-     */
-    public static byte[] normalizeSkinData(byte[] skinData, LegacyProtocol dst) {
-        if (skinData == null || skinData.length == 0) {
-            return defaultBlankSkin(16384);
-        }
-        if (dst.getProtocol() >= 100) {
-            if (skinData.length == 8192 || skinData.length == 16384 || skinData.length == 65536) {
-                return skinData;
-            }
-            return resizeRgbaNearest(skinData, 64, 64);
-        }
-        if (skinData.length == 8192 || skinData.length == 16384) {
-            return skinData;
-        }
-        if (skinData.length == 32768) {
-            return downsampleRgba(skinData, 128, 64, 64, 32);
-        }
-        if (skinData.length == 65536) {
-            return downsampleRgba(skinData, 128, 128, 64, 64);
-        }
-        return resizeRgbaNearest(skinData, 64, 64);
-    }
-
-    private static byte[] downsampleRgba(byte[] src, int srcW, int srcH, int dstW, int dstH) {
-        byte[] dst = new byte[dstW * dstH * 4];
-        for (int y = 0; y < dstH; y++) {
-            int sy = (y * srcH) / dstH;
-            for (int x = 0; x < dstW; x++) {
-                int sx = (x * srcW) / dstW;
-                int sIdx = (sy * srcW + sx) * 4;
-                int dIdx = (y * dstW + x) * 4;
-                if (sIdx + 3 < src.length) {
-                    dst[dIdx] = src[sIdx];
-                    dst[dIdx + 1] = src[sIdx + 1];
-                    dst[dIdx + 2] = src[sIdx + 2];
-                    dst[dIdx + 3] = src[sIdx + 3];
-                }
-            }
-        }
-        return dst;
-    }
-
-    private static byte[] resizeRgbaNearest(byte[] src, int dstW, int dstH) {
-        int pixels = src.length / 4;
-        if (pixels <= 0) {
-            return defaultBlankSkin(dstW * dstH * 4);
-        }
-        int srcW = (int) Math.max(1, Math.round(Math.sqrt(pixels)));
-        int srcH = Math.max(1, pixels / srcW);
-        return downsampleRgba(src, srcW, srcH, dstW, dstH);
-    }
-
-    private static byte[] defaultBlankSkin(int size) {
-        byte[] blank = new byte[size];
-        Arrays.fill(blank, (byte) 0xFF);
-        return blank;
     }
 
     /**
