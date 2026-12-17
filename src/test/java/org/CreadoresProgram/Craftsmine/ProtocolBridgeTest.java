@@ -537,19 +537,23 @@ class ProtocolBridgeTest {
         pk.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         pk.writeUnsignedVarInt(0x79); // SPECIAL_CREATIVE
         pk.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L);
-        pk.writeUnsignedVarInt(7); // 7 items
+        pk.writeUnsignedVarInt(7); // 7 items, la misma entrada del test original
 
         // 1) Stone (valido)
         pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(1, 0, 1, new byte[0], new String[0], new String[0]));
-        // 2) Fireworks 401 (no existe en 0.15 -> filtrar)
-        pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(401, 0, 1, new byte[0], new String[0], new String[0]));
-        // 3) Firework Star 402 (filtrar)
-        pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(402, 0, 1, new byte[0], new String[0], new String[0]));
-        // 4) Banner 446 (filtrar en creativo)
-        pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(446, 0, 1, new byte[0], new String[0], new String[0]));
-        // 5) Shulker spawn egg 383:54 (filtrar)
+        // 2) Fireworks 401: el core de Nukkit-MOT (putSlotV113 + ItemFirework.isSupportedOn,
+        //    commits 998b00b/86827c8) lo serializa como AIR en el origen v113, asi que este test
+        //    inyecta el stream REAL que Craftsmine recibe hoy. El resultado para el cliente es
+        //    exactamente el mismo que con el filtro propio antiguo: el slot desaparece del listado
+        //    creativo (PacketTranslator solo conserva mapped.id() > 0), no queda un hueco vacio.
+        pk.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        // 3) Firework Star 402: degradada a AIR por el core (ItemFireworkStar.isSupportedOn)
+        pk.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        // 4) Banner 446: degradado a AIR por el core (ItemBanner.isSupportedOn)
+        pk.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        // 5) Shulker spawn egg 383:54 (filtrar: gate por entidad nativa de Craftsmine, intacto)
         pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(383, 54, 1, new byte[0], new String[0], new String[0]));
-        // 6) Sea Lantern 169 (no existe en 0.15 creativo -> filtrar)
+        // 6) Sea Lantern 169 (no existe en 0.15 creativo -> filtrar: gate creativo por destino, intacto)
         pk.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(169, 0, 1, new byte[0], new String[0], new String[0]));
         // 7) Enchanted Book 403 con formato 0xFFFF NetworkLittleEndianNBT
         pk.writeVarInt(403);
@@ -608,7 +612,11 @@ class ProtocolBridgeTest {
         // Inventario normal (no creativo): items sin soporte vuelven a AIR sin traduccion a items parecidos
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(450, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(444, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
-        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(446, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
+        // Banner 446 (1.2+) ya no llega por el stream de slots: Nukkit-MOT lo degrada a AIR en el
+        // origen v113 (ItemBanner.isSupportedOn, commits 998b00b/86827c8); la ruta de NBT embebido
+        // (ItemFrame) sigue excluyendolo via isItemExistentInV113
+        assertEquals(446, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(446, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
+        assertFalse(LegacyContentMapper.isItemExistentInV113(446, 0));
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(383, 54, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(399, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
 
@@ -666,11 +674,14 @@ class ProtocolBridgeTest {
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(406, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_81, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(388, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_81, true));
 
-        // ===== Tintes (351): 0..15 en todos; 16..19 (1.14+) nunca =====
+        // ===== Tintes (351): 0..15 en todos; 16..19 (1.14+) ya no llegan al stream v113 porque
+        // ItemDye.isSupportedOn (Nukkit-MOT, commit 998b00b) los degrada a AIR en origen; la ruta
+        // de NBT embebido los excluye via isItemExistentInV113 =====
         for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_81, LegacyProtocol.PROTOCOL_91, LegacyProtocol.PROTOCOL_112}) {
             assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(351, 15, 1, new byte[0], new String[0], new String[0]), dst, true));
-            assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(351, 16, 1, new byte[0], new String[0], new String[0]), dst, true));
         }
+        assertFalse(LegacyContentMapper.isItemExistentInV113(351, 16));
+        assertFalse(LegacyContentMapper.isItemExistentInV113(351, 19));
 
         // ===== Pociones (373) y splash (438): brewing desde 0.14 -> 0.15.0 las tiene (0..35);
         // 373:36 / 438:36 (potion of decay, wither) desde 0.16 (P91) =====
@@ -688,22 +699,27 @@ class ProtocolBridgeTest {
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(441, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_100, true));
 
         // ===== Flechas con efecto (262): metas 6..36 desde 0.15.0 (version exclusive, calderos de pocion);
-        // 37 desde 0.16 (P91); 38+ solo v113 =====
+        // 37 desde 0.16 (P91); 38+ (pociones 1.2+) filtrados por Nukkit-MOT en origen =====
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_81, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 6, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_81, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 36, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, true));
         assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 37, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_90, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 37, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_91, true));
-        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(262, 38, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_112, true));
+        // 262:38+ ya no llega al stream v113: ItemArrow.isSupportedOn (Nukkit-MOT, commit 998b00b)
+        // lo degrada a AIR; excluido del NBT embebido via isItemExistentInV113
+        assertFalse(LegacyContentMapper.isItemExistentInV113(262, 38));
 
         // ===== Libro encantado (403): existe incluso en 0.14 (encantamientos); nunca se filtra por protocolo =====
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(403, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_81, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(403, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, true));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(403, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_91, true));
 
-        // ===== Kelp (335) y boats 333:6..10: solo v113, nunca en 80..112 =====
-        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(335, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_112, true));
-        assertNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 6, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_112, true));
+        // ===== Kelp (335) y boats 333:6..10: ya no llegan al stream v113 porque ItemKelp/ItemBoat
+        // .isSupportedOn (Nukkit-MOT, commit 998b00b) los degrada a AIR en origen; excluidos del
+        // NBT embebido via isItemExistentInV113 =====
+        assertFalse(LegacyContentMapper.isItemExistentInV113(335, 0));
+        assertFalse(LegacyContentMapper.isItemExistentInV113(333, 6));
+        assertFalse(LegacyContentMapper.isItemExistentInV113(333, 10));
         assertNotNull(LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(333, 5, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, true));
 
         // ===== Spawn eggs (383): el gating es SOLO por entidad nativa en dst (mapEntityTypeOutbound),
@@ -763,6 +779,43 @@ class ProtocolBridgeTest {
         assertEquals(351, r84.readShortBE());
         assertEquals(1, r84.readByte());
         assertEquals(0, r84.readShortBE());
+    }
+
+    @Test
+    void embeddedTileNbtItemsExcludedWhenNotExistentInV113() throws IOException {
+        // El NBT de tiles (ItemFrame) se serializa con NBTIO.putItemHelper (id/damage crudos) SIN
+        // pasar por BinaryStream.putSlotV113, por lo que items inexistentes en 1.1.0 siguen
+        // excluyendose en Craftsmine (isItemExistentInV113) aunque el stream de slots ya este
+        // cubierto por el core de Nukkit-MOT (commits 998b00b y 86827c8).
+        CompoundTag bannerFrame = new CompoundTag()
+                .putString("id", "ItemFrame")
+                .putInt("x", 10).putInt("y", 64).putInt("z", 20)
+                .putCompound("Item", new CompoundTag()
+                        .putShort("id", (short) 446)
+                        .putShort("Damage", (short) 0)
+                        .putByte("Count", 1))
+                .putByte("ItemRotation", 3);
+        byte[] converted = LegacyNbtConverter.convertSingleBlockEntity(
+                NBTIO.write(bannerFrame, ByteOrder.LITTLE_ENDIAN, true), LegacyProtocol.PROTOCOL_110);
+        assertNotNull(converted);
+        CompoundTag outFrame = (CompoundTag) NBTIO.readTag(new ByteArrayInputStream(converted), ByteOrder.LITTLE_ENDIAN, true);
+        assertFalse(outFrame.contains("Item"), "El banner 446 (1.2+) embebido en el ItemFrame debe excluirse");
+
+        // Un item valido en 1.1.0 (manzana 260) se conserva en el mismo tile
+        CompoundTag appleFrame = new CompoundTag()
+                .putString("id", "ItemFrame")
+                .putInt("x", 10).putInt("y", 64).putInt("z", 20)
+                .putCompound("Item", new CompoundTag()
+                        .putShort("id", (short) 260)
+                        .putShort("Damage", (short) 0)
+                        .putByte("Count", 1))
+                .putByte("ItemRotation", 0);
+        byte[] convertedApple = LegacyNbtConverter.convertSingleBlockEntity(
+                NBTIO.write(appleFrame, ByteOrder.LITTLE_ENDIAN, true), LegacyProtocol.PROTOCOL_110);
+        assertNotNull(convertedApple);
+        CompoundTag outApple = (CompoundTag) NBTIO.readTag(new ByteArrayInputStream(convertedApple), ByteOrder.LITTLE_ENDIAN, true);
+        assertTrue(outApple.contains("Item"));
+        assertEquals(260, outApple.getCompound("Item").getShort("id"));
     }
 
     @Test
@@ -1421,8 +1474,13 @@ class ProtocolBridgeTest {
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(166, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(169, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(355, 14, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_105, false).id());
-        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(386, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
-        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(325, 2, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
+        // Book & Quill 386 y cubo con pez 325:2: ya no llegan por el stream de slots (ItemBookWritable /
+        // ItemBucket.isSupportedOn en Nukkit-MOT los degrada a AIR, commits 998b00b y 86827c8); la ruta
+        // de NBT embebido los excluye via isItemExistentInV113
+        assertEquals(386, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(386, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
+        assertEquals(325, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(325, 2, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
+        assertFalse(LegacyContentMapper.isItemExistentInV113(386, 0));
+        assertFalse(LegacyContentMapper.isItemExistentInV113(325, 2));
 
         // SetEntityData DATA_FLAG_HAS_COLLISION (bit 48) + bit shifts en 110 y 105
         // NOTA: el eid se serializa como Nukkit-MOT v113 real (DataPacket.putEntityUniqueId ->
