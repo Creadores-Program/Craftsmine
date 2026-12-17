@@ -344,22 +344,20 @@ public final class LegacyContentMapper {
             return new LegacyStream.LegacySlot(id, safeMeta, count, safeNbt, canPlace, canDestroy);
         }
 
-        // Items > 1.1 (464, 465, 467..499, discos 500+; 466 = appleEnchanted valido en <= 1.1)
-        if (id == 464 || id == 465 || id >= 467) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
-
-        // Book & Quill (386), Fireworks (401), Firework Star (402), Armor Stand (425), Banner Pattern (434),
-        // Banner (446), Respawn/Chem/Edu (442, 447..449, 451, 453..456)
-        if (id == 386 || id == 401 || id == 402 || id == 425 || id == 434 || id == 442
-                || (id >= 446 && id <= 449) || id == 451 || (id >= 453 && id <= 456)) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
+        // Items inexistentes en 1.1.0 (464, 465, 467..499, discos 500+; 386, 401, 402, 425, 434,
+        // 442, 446..449, 451, 453..456) y variantes de meta no-1.1 (cubos con peces 325:2..5,
+        // tintes 351:16..19, cabezas 397:6+, pociones 373/438/441:37+, flechas 262:38+, kelp 335,
+        // balsas 333:6+): Nukkit-MOT ya los degrada a AIR en el origen v113 (BinaryStream.putSlotV113,
+        // BinaryStream.java:1608-1612, + Item.isSupportedOn/isLegacy113ItemId y overrides por clase —
+        // commits 998b00b del 2026-11-14 y 86827c8 del 2026-12-15), de modo que estas verificaciones
+        // quedaron redundantes en el stream de slots y se retiraron. La ruta de items embebidos en NBT
+        // de tiles (ItemFrame) NO pasa por putSlotV113 y conserva la misma compuerta en
+        // LegacyNbtConverter.sanitizeNestedSerializedItem (via isItemExistentInV113).
 
         if (dst.isBefore110()) {
             // Camas de colores 355:1..15 se introdujeron en 1.1.0 (antes solo 355:0)
-            if (id == 355 && meta != 0) {
-                return creativeMode ? null : LegacyStream.LegacySlot.AIR;
+            if (id == 355 && meta != 0 && creativeMode) {
+                return null;
             }
             // Explorer Map (395:2) se introdujo en 1.1.0
             if (id == 395 && meta != 0) {
@@ -421,30 +419,17 @@ public final class LegacyContentMapper {
             }
         }
 
-        // Cubos (325): solo vacio(0), leche(1), agua(8), lava(10); peces 2..5 son 1.4+
-        if (id == 325 && meta >= 0 && meta != 0 && meta != 1 && meta != 8 && meta != 10) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
+        // Cubos con peces (325:2..5), tintes 351:16..19, cabezas 397:6+, pociones 373/438/441:37+
+        // y flechas 262:38+ (pociones 1.2+): degradados a AIR por Nukkit-MOT en el origen v113
+        // (ItemBucket/ItemDye/ItemSkull/ItemPotion*/ItemArrow .isSupportedOn, commit 998b00b), ver
+        // isItemExistentInV113 para la ruta embebida en NBT de tiles.
 
-        // Tintes (351): solo 0..15 en <= 1.1 (16..19 son 1.14+)
-        if (id == 351 && meta > 15) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
-
-        // Cabezas (397): max Dragon Head (5) en <= 1.1
-        if (id == 397 && meta > 5) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
-
-        // Pociones / Splash / Lingering (373, 438, 441): max 36 en <= 1.1 (37..42 son 1.2+/Turtle/SlowFalling)
-        if ((id == 373 || id == 438 || id == 441) && meta > 36) {
-            return creativeMode ? null : LegacyStream.LegacySlot.AIR;
-        }
-
-        // Tipped Arrows (262): metas 1..5 nunca existen; 6..36 existen desde 0.15.0 (version exclusive,
-        // hechas con calderos de pocion); 37 desde 0.16 (P91).
-        // El gating por protocolo (P90 sin 262:37) lo cubre isItemSupportedOnClient.
-        if (id == 262 && meta > 0 && (meta < 6 || meta > 37)) {
+        // Tipped Arrows (262): metas 1..5 nunca existen (potion id 0..4, pociones mundane);
+        // 6..36 existen desde 0.15.0 (version exclusive, hechas con calderos de pocion); 37 desde
+        // 0.16 (P91). El meta 38+ (pociones 1.2+) ya lo degrada a AIR ItemArrow.isSupportedOn en
+        // Nukkit-MOT (commit 998b00b), igual que el gating por protocolo (P90 sin 262:37) que cubre
+        // isItemSupportedOnClient.
+        if (id == 262 && meta > 0 && meta < 6) {
             return creativeMode ? null : LegacyStream.LegacySlot.AIR;
         }
 
@@ -504,7 +489,62 @@ public final class LegacyContentMapper {
         // beetroot 457, beetroot seeds 458 y beetroot soup 459 NO se filtran: los beetroots son
         // exclusivos de Pocket Edition desde 0.8.0 (llegaron a Java en 1.8). Salmon 460, clownfish 461,
         // pufferfish 462 y cooked salmon 463 tampoco: tipos de pescado de la pesca de 0.11.
-        // Introducidos despues de 1.1.0 (solo en v113+): kelp 335, boats 333:6..10
+        // Kelp 335 y balsas 333:6..10 (1.4/1.19+) ya no llegan al stream v113: ItemKelp/ItemBoat
+        // .isSupportedOn los degrada a AIR en Nukkit-MOT (commit 998b00b); su compuerta para items
+        // embebidos en NBT de tiles vive en isItemExistentInV113.
+        return true;
+    }
+
+    /**
+     * Compuerta de existencia de un item en 1.1.0 (protocolo 113) para items que llegan por NBT
+     * embebido de tiles (ItemFrame "Item", listas "Items", etc.): esa ruta se serializa con
+     * NBTIO.putItemHelper (id/damage crudos) y NO pasa por BinaryStream.putSlotV113
+     * (BinaryStream.java:1608-1612), por lo que el core de Nukkit-MOT no la filtra y Craftsmine debe
+     * seguir excluyendo aqui los ids/metas inexistentes en 1.1.0. Replica exactamente las
+     * verificaciones retiradas de mapSlotOutbound, hoy cubiertas por el core para el stream de
+     * slots (Item.isSupportedOn + isLegacy113ItemId y las clases ItemBookWritable/ItemFirework/
+     * ItemFireworkStar/ItemRecord/ItemArmorStand/ItemBanner/ItemBannerPattern/ItemTrident/ItemKelp/
+     * ItemDriedKelp/ItemBoat/ItemBucket/ItemDye/ItemSkull/ItemPotion*; commits 998b00b y 86827c8).
+     */
+    public static boolean isItemExistentInV113(int id, int meta) {
+        // Items > 1.1 (464, 465, 467..499, discos 500+; 466 = appleEnchanted valido en <= 1.1)
+        if (id == 464 || id == 465 || id >= 467) {
+            return false;
+        }
+
+        // Book & Quill (386), Fireworks (401), Firework Star (402), Armor Stand (425), Banner Pattern (434),
+        // Banner (446), Respawn/Chem/Edu (442, 447..449, 451, 453..456)
+        if (id == 386 || id == 401 || id == 402 || id == 425 || id == 434 || id == 442
+                || (id >= 446 && id <= 449) || id == 451 || (id >= 453 && id <= 456)) {
+            return false;
+        }
+
+        // Cubos (325): solo vacio(0), leche(1), agua(8), lava(10); peces 2..5 son 1.4+
+        if (id == 325 && meta >= 0 && meta != 0 && meta != 1 && meta != 8 && meta != 10) {
+            return false;
+        }
+
+        // Tintes (351): solo 0..15 en <= 1.1 (16..19 son 1.14+)
+        if (id == 351 && meta > 15) {
+            return false;
+        }
+
+        // Cabezas (397): max Dragon Head (5) en <= 1.1
+        if (id == 397 && meta > 5) {
+            return false;
+        }
+
+        // Pociones / Splash / Lingering (373, 438, 441): max 36 en <= 1.1 (37..42 son 1.2+/Turtle/SlowFalling)
+        if ((id == 373 || id == 438 || id == 441) && meta > 36) {
+            return false;
+        }
+
+        // Tipped Arrows (262): metas 1..5 nunca existen (los cubre mapSlotOutbound); 38+ son 1.2+
+        if (id == 262 && meta > 37) {
+            return false;
+        }
+
+        // Kelp 335 y balsas 333:6..10: posteriores a 1.1.0
         if (id == 335) {
             return false;
         }

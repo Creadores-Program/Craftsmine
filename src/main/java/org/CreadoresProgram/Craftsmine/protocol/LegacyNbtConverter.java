@@ -267,6 +267,18 @@ public final class LegacyNbtConverter {
         int id = itemTag.getShort("id");
         int meta = itemTag.getShort("Damage");
         int count = itemTag.getByte("Count") & 0xFF;
+        // Items embebidos en NBT de tiles (ItemFrame "Item", listas "Items"): esta ruta se
+        // serializa con NBTIO.putItemHelper (id/damage crudos) y NO pasa por
+        // BinaryStream.putSlotV113 (BinaryStream.java:1608-1612), por lo que los ids/metas
+        // inexistentes en 1.1.0 NO quedan cubiertos por el core de Nukkit-MOT y se siguen
+        // excluyendo aqui (ver LegacyContentMapper.isItemExistentInV113).
+        if (!LegacyContentMapper.isItemExistentInV113(id, meta)) {
+            itemTag.putShort("id", 0);
+            itemTag.putShort("Damage", 0);
+            itemTag.putByte("Count", 0);
+            itemTag.remove("tag");
+            return;
+        }
         LegacyStream.LegacySlot mapped = LegacyContentMapper.mapSlotOutbound(
                 new LegacyStream.LegacySlot(id, meta, Math.max(1, count), new byte[0], new String[0], new String[0]),
                 dst,

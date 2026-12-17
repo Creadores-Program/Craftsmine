@@ -513,6 +513,10 @@ class Legacy014ProtocolBridgeTest {
                 new int[]{441, 0}, new int[]{444, 0}, new int[]{445, 0}, new int[]{450, 0}, new int[]{452, 0},
                 new int[]{208, 0}, new int[]{218, 0}, new int[]{236, 0}, new int[]{241, 0}, new int[]{355, 1},
                 new int[]{395, 2}, new int[]{397, 5}, new int[]{464, 0}, new int[]{500, 0});
+        // 464 (dried kelp, 1.4+) y 500 (disco 13, 1.2+) hoy los excluye el CORE de Nukkit-MOT,
+        // degradandolos a AIR en el origen v113 (isLegacy113ItemId + ItemRecord.isSupportedOn,
+        // commits 998b00b y 86827c8); el resto de esta lista lo sigue excluyendo Craftsmine via
+        // sus gates de destino intactos (before80/before92/before110, huevos por entidad, bloques).
         // Entrada intercalada (drops entre keeps) para verificar que el filtro conserva el orden upstream
         List<int[]> creativeInput = new ArrayList<>(keep.size() + drop.size());
         int dropIdx = 0;
@@ -532,8 +536,16 @@ class Legacy014ProtocolBridgeTest {
         creativeIn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
         creativeIn.writeUnsignedVarInt(creativeInput.size());
         for (int[] e : creativeInput) {
-            creativeIn.writeSlot(LegacyProtocol.PROTOCOL_113,
-                    new LegacyStream.LegacySlot(e[0], e[1], 1, new byte[0], new String[0], new String[0]));
+            if ((e[0] == 464 && e[1] == 0) || (e[0] == 500 && e[1] == 0)) {
+                // Stream v113 REAL que Craftsmine recibe hoy: el core ya degrado estos ids a AIR
+                // en el origen, y Craftsmine los omite del listado creativo (PacketTranslator solo
+                // conserva mapped.id() > 0), igual que hacia el filtro propio antiguo: el resultado
+                // para el cliente 0.14.x es exactamente el mismo que antes del fix.
+                creativeIn.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+            } else {
+                creativeIn.writeSlot(LegacyProtocol.PROTOCOL_113,
+                        new LegacyStream.LegacySlot(e[0], e[1], 1, new byte[0], new String[0], new String[0]));
+            }
         }
         creativeIn.writeUnsignedVarInt(0);
 
