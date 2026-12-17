@@ -223,7 +223,7 @@ class Legacy014ProtocolBridgeTest {
         // RemoveEntity sobre ese player -> 0x97 RemovePlayerPacket
         LegacyStream remIn = LegacyStream.writer(8);
         remIn.writeByte(ProtocolInfo_v113.REMOVE_ENTITY_PACKET & 0xFF);
-        remIn.writeUnsignedVarLong(42L);
+        remIn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 42L); // VarLong zigzag (post commit 98a0c7f)
         PacketTranslator.OutboundResult remPlayerOut = PacketTranslator.translateOutbound(remIn.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state);
         assertEquals(0x97, remPlayerOut.legacyPacket()[0] & 0xFF);
         LegacyStream remRead = LegacyStream.reader(remPlayerOut.legacyPacket(), 1, remPlayerOut.legacyPacket().length - 1);
@@ -233,7 +233,7 @@ class Legacy014ProtocolBridgeTest {
         // RemoveEntity sobre entidad no jugador -> 0x99 RemoveEntityPacket
         LegacyStream remMob = LegacyStream.writer(8);
         remMob.writeByte(ProtocolInfo_v113.REMOVE_ENTITY_PACKET & 0xFF);
-        remMob.writeUnsignedVarLong(99L);
+        remMob.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 99L); // VarLong zigzag (post commit 98a0c7f)
         PacketTranslator.OutboundResult remMobOut = PacketTranslator.translateOutbound(remMob.toByteArray(), LegacyProtocol.PROTOCOL_70, true, state);
         assertEquals(0x99, remMobOut.legacyPacket()[0] & 0xFF);
 
@@ -712,9 +712,9 @@ class Legacy014ProtocolBridgeTest {
         hopper.writeByte(12); // windowId
         hopper.writeByte(8);  // HOPPER
         hopper.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 10, 64, 20);
-        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): en v113 (< v1_2_0) el eid
-        // viaja como UnsignedVarInt de 32 bits: -1 -> ff ff ff ff 0f (no VarLong zigzag 0x01).
-        hopper.writeUnsignedVarInt(-1);
+        // Nukkit-MOT v113 escribe el eid con putEntityUniqueId -> putVarLong zigzag (commit 98a0c7f):
+        // -1 -> 0x01 (zigzag exacto de -1), igual que el hex de regresion LEGACY_113 de Nukkit-MOT.
+        hopper.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
         PacketTranslator.OutboundResult hopperOut = PacketTranslator.translateOutbound(hopper.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertFalse(hopperOut.suppress());
         assertEquals(0xB5, hopperOut.legacyPacket()[0] & 0xFF);
@@ -734,7 +734,7 @@ class Legacy014ProtocolBridgeTest {
         chest.writeByte(13);
         chest.writeByte(0); // CHEST
         chest.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
-        chest.writeUnsignedVarInt(-1); // UnsignedVarInt 32-bit (Nukkit-MOT v113)
+        chest.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L); // VarLong zigzag (Nukkit-MOT v113 post 98a0c7f)
         PacketTranslator.OutboundResult chestOut = PacketTranslator.translateOutbound(chest.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertFalse(chestOut.suppress());
         LegacyStream cr = LegacyStream.reader(chestOut.legacyPacket(), 1, chestOut.legacyPacket().length - 1);
@@ -753,7 +753,7 @@ class Legacy014ProtocolBridgeTest {
         beacon.writeByte(14);
         beacon.writeByte(13); // BEACON (0.16+)
         beacon.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 1, 2, 3);
-        beacon.writeUnsignedVarInt(-1); // UnsignedVarInt 32-bit (Nukkit-MOT v113)
+        beacon.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L); // VarLong zigzag (Nukkit-MOT v113 post 98a0c7f)
         PacketTranslator.OutboundResult beaconOut = PacketTranslator.translateOutbound(beacon.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
         assertTrue(beaconOut.suppress());
 
@@ -795,14 +795,15 @@ class Legacy014ProtocolBridgeTest {
 
     /** Escribe un ContainerOpenPacket v113 EXACTO como lo codifica Nukkit-MOT para un cliente 113:
      * windowId byte + type byte + putBlockVector3 (varint x, uvarint y, varint z) +
-     * putEntityUniqueId -> UnsignedVarInt de 32 bits (DataPacket.java:157-163, -1 = ff ff ff ff 0f). */
-    private static byte[] v113ContainerOpen(int windowId, int type, int x, int y, int z, int eidAsInt) {
+     * putEntityUniqueId -> putVarLong zigzag (post commit 98a0c7f: -1 = 0x01, igual que el hex
+     * de regresion LEGACY_113 "0B0014400F01" de Nukkit-MOT). */
+    private static byte[] v113ContainerOpen(int windowId, int type, int x, int y, int z, long eid) {
         LegacyStream w = LegacyStream.writer(32);
         w.writeByte(ProtocolInfo_v113.CONTAINER_OPEN_PACKET & 0xFF);
         w.writeByte(windowId);
         w.writeByte(type);
         w.writeBlockPosition(LegacyProtocol.PROTOCOL_113, x, y, z);
-        w.writeUnsignedVarInt(eidAsInt);
+        w.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, eid);
         return w.toByteArray();
     }
 
@@ -817,12 +818,13 @@ class Legacy014ProtocolBridgeTest {
     }
 
     @Test
-    void testPre80ContainerOpenEntityIdDecodesUnsignedVarInt32() {
-        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): para protocolo < v1_2_0
-        // (todo v113) el entityId viaja como UnsignedVarInt de 32 bits (-1 -> ff ff ff ff 0f), NO como
-        // VarLong zigzag (0x01). El ContainerOpen 0.14 (0xB5) debe cerrar con el longBE -1 exacto de
-        // Nukkit-Retro (ContainerOpenPacket.java:21,38); leerlo como VarLong producia
-        // ff ff ff ff 80 00 00 00 (-2147483648) y crasheaba Chest/Trapped Chest/Hopper en 41-70.
+    void testPre80ContainerOpenEntityIdDecodesVarLongZigzag() {
+        // Nukkit-MOT v113 escribe el entityId del ContainerOpenPacket con putEntityUniqueId ->
+        // putVarLong zigzag (commit 98a0c7f elimino el override UnsignedVarInt de DataPacket):
+        // -1 -> 0x01. El ContainerOpen 0.14 (0xB5) debe cerrar con el longBE -1 exacto de
+        // Nukkit-Retro (ContainerOpenPacket.java:21,38); leerlo como UnsignedVarInt devolveria +1
+        // y llevaria al cliente por la ruta fetchEntity() de un contenedor inexistente, crasheando
+        // Chest/Trapped Chest/Hopper en 41-70.
         PacketTranslator.OutboundResult chestOut = PacketTranslator.translateOutbound(
                 v113ContainerOpen(11, 0, 125, 4, 128, -1), LegacyProtocol.PROTOCOL_70, true);
         assertFalse(chestOut.suppress());
@@ -895,7 +897,7 @@ class Legacy014ProtocolBridgeTest {
             LegacyStream setc = LegacyStream.writer(64);
             setc.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
             setc.writeUnsignedVarInt(11);
-            setc.writeUnsignedVarInt(1); // eid como UnsignedVarInt (Nukkit-MOT v113)
+            setc.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L); // eid como VarLong zigzag (Nukkit-MOT v113 post 98a0c7f)
             setc.writeUnsignedVarInt(5);
             for (int i = 0; i < 5; i++) {
                 if (i == 4) { // fuel: blaze powder 377 x4
@@ -1043,8 +1045,11 @@ class Legacy014ProtocolBridgeTest {
     private static byte[] buildV113StartGame(long entityId) {
         LegacyStream w = LegacyStream.writer(128);
         w.writeByte(ProtocolInfo_v113.START_GAME_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) entityId); // Nukkit-MOT putEntityUniqueId (< v1_2_0) = UnsignedVarInt
-        w.writeUnsignedVarInt((int) entityId); // Nukkit-MOT putEntityRuntimeId (< v1_2_0) = UnsignedVarInt
+        // Post commit 98a0c7f: Nukkit-MOT escribe putEntityUniqueId -> putVarLong zigzag y
+        // putEntityRuntimeId -> putUnsignedVarLong (sin el override UnsignedVarInt eliminado);
+        // igual que el hex LEGACY_113_START_GAME_HEX "0202.." (eid 1 -> 0x02 zigzag).
+        w.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, entityId);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, entityId);
         w.writeVarInt(0);
         w.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
         w.writeFloatLE(0f);
@@ -1074,7 +1079,7 @@ class Legacy014ProtocolBridgeTest {
     private static byte[] buildV113EntityEvent(long eid, int event, int data) {
         LegacyStream w = LegacyStream.writer(16);
         w.writeByte(ProtocolInfo_v113.ENTITY_EVENT_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid); // putEntityRuntimeId -> UVarLong
         w.writeByte(event);
         w.writeUnsignedVarInt(data);
         return w.toByteArray();
@@ -1083,7 +1088,7 @@ class Legacy014ProtocolBridgeTest {
     private static byte[] buildV113SetEntityMotion(long eid, float mx, float my, float mz) {
         LegacyStream w = LegacyStream.writer(24);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_MOTION_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid); // putEntityRuntimeId -> UVarLong
         w.writeVector3(LegacyProtocol.PROTOCOL_113, mx, my, mz);
         return w.toByteArray();
     }
@@ -1091,7 +1096,7 @@ class Legacy014ProtocolBridgeTest {
     private static byte[] buildV113SetEntityDataOnFire(long eid) {
         LegacyStream w = LegacyStream.writer(32);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid); // putEntityRuntimeId -> UVarLong
         w.writeUnsignedVarInt(1); // 1 entry
         w.writeUnsignedVarInt(0); // DATA_FLAGS
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
@@ -1107,8 +1112,9 @@ class Legacy014ProtocolBridgeTest {
             SessionProtocolRegistry registry = new SessionProtocolRegistry();
             LegacySessionState state = registry.registerOrUpdate(DUMMY_CHANNEL, null, proto, "Hurt014_" + proto);
 
-            // StartGamePacket de Nukkit-MOT (v113): registra playerEntityId=1L
-            // y escribe wireEid = -1L (0xFFFFFFFFFFFFFFFF) en 0.14.x (0x95).
+            // StartGamePacket de Nukkit-MOT (v113): registra playerEntityId=1L y escribe el eid
+            // crudo 1L en 0.14.x (0x95): post commit 98a0c7f el uniqueId v113 viaja como VarLong
+            // zigzag y readEntityUniqueId lo decodifica al valor real (sin unzigzag secundario).
             PacketTranslator.OutboundResult sgOut = PacketTranslator.translateOutbound(
                     buildV113StartGame(1L), target, true, state);
             assertFalse(sgOut.suppress());
@@ -1119,11 +1125,11 @@ class Legacy014ProtocolBridgeTest {
             sgReader.readIntBE(); // generator
             sgReader.readIntBE(); // gamemode
             long startGameWireEid = sgReader.readLongBE();
-            assertEquals(-1L, startGameWireEid);
+            assertEquals(1L, startGameWireEid);
             assertEquals(1L, state.getPlayerEntityId());
 
             // 1) Jugador local recibe HURT_ANIMATION (2) y DEATH_ANIMATION (3):
-            // 0xA4 + longBE(startGameWireEid=-1L) + byte(event) = exactos 10 bytes sin VarInt data.
+            // 0xA4 + longBE(startGameWireEid=1L) + byte(event) = exactos 10 bytes sin VarInt data.
             for (int event : new int[]{EntityEventPacket.HURT_ANIMATION, EntityEventPacket.DEATH_ANIMATION}) {
                 PacketTranslator.OutboundResult out = PacketTranslator.translateOutbound(
                         buildV113EntityEvent(1L, event, 0), target, true, state);
@@ -1151,14 +1157,14 @@ class Legacy014ProtocolBridgeTest {
             }
         }
 
-        // Segundo jugador en el servidor (playerEntityId=2L -> wireEid=1L en StartGame 0.14.x)
+        // Segundo jugador en el servidor (playerEntityId=2L -> StartGame 0.14.x escribe 2L crudo)
         LegacySessionState p2 = new LegacySessionState(DUMMY_CHANNEL, null, 70);
         p2.setPlayerEntityId(2L);
         PacketTranslator.OutboundResult p2Out = PacketTranslator.translateOutbound(
                 buildV113EntityEvent(2L, EntityEventPacket.HURT_ANIMATION, 0), LegacyProtocol.PROTOCOL_70, true, p2);
         LegacyStream p2r = LegacyStream.reader(p2Out.legacyPacket());
         assertEquals(0xA4, p2r.readByte());
-        assertEquals(1L, p2r.readLongBE()); // (2 >>> 1) ^ -(2 & 1L) == 1L
+        assertEquals(2L, p2r.readLongBE()); // el eid del jugador local fluye crudo
         assertEquals(EntityEventPacket.HURT_ANIMATION, p2r.readByte());
         assertEquals(0, p2r.remaining());
     }
@@ -1172,7 +1178,8 @@ class Legacy014ProtocolBridgeTest {
             state.setPlayerEntityId(1L);
             state.trackEntity(42L, 32, 32);
 
-            // SetEntityMotion (knockback) al jugador local #1 -> 0xAE + intBE(1) + longBE(-1L) + Vector3BE = 25 bytes
+            // SetEntityMotion (knockback) al jugador local #1 -> 0xAE + intBE(1) + longBE(1L) + Vector3BE = 25 bytes
+            // (post commit 98a0c7f el eid fluye crudo, igual que el de StartGamePacket)
             byte[] selfMotion = buildV113SetEntityMotion(1L, 0.25f, 0.40f, -0.15f);
             PacketTranslator.OutboundResult selfMotionOut = PacketTranslator.translateOutbound(
                     selfMotion, target, true, state);
@@ -1181,20 +1188,20 @@ class Legacy014ProtocolBridgeTest {
             LegacyStream smr = LegacyStream.reader(selfMotionOut.legacyPacket());
             assertEquals(0xAE, smr.readByte());
             assertEquals(1, smr.readIntBE());
-            assertEquals(-1L, smr.readLongBE());
+            assertEquals(1L, smr.readLongBE());
             assertEquals(0.25f, smr.readFloatBE(), 0.0001f);
             assertEquals(0.40f, smr.readFloatBE(), 0.0001f);
             assertEquals(-0.15f, smr.readFloatBE(), 0.0001f);
             assertEquals(0, smr.remaining());
 
-            // Jugador local con eid par (2L -> wireEid 1L) e impar (3L -> wireEid -2L)
+            // Jugador local con eid 2L y 3L: el eid fluye crudo a 0.14.x (sin unzigzag)
             LegacySessionState stateP2 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
             stateP2.setPlayerEntityId(2L);
             LegacyStream p2mr = LegacyStream.reader(PacketTranslator.translateOutbound(
                     buildV113SetEntityMotion(2L, 0.1f, 0.35f, -0.1f), target, true, stateP2).legacyPacket());
             assertEquals(0xAE, p2mr.readByte());
             assertEquals(1, p2mr.readIntBE());
-            assertEquals(1L, p2mr.readLongBE());
+            assertEquals(2L, p2mr.readLongBE());
 
             LegacySessionState stateP3 = new LegacySessionState(DUMMY_CHANNEL, null, proto);
             stateP3.setPlayerEntityId(3L);
@@ -1202,7 +1209,7 @@ class Legacy014ProtocolBridgeTest {
                     buildV113SetEntityMotion(3L, 0.1f, 0.35f, -0.1f), target, true, stateP3).legacyPacket());
             assertEquals(0xAE, p3mr.readByte());
             assertEquals(1, p3mr.readIntBE());
-            assertEquals(-2L, p3mr.readLongBE());
+            assertEquals(3L, p3mr.readLongBE());
 
             // SetEntityMotion a tercera entidad -> intBE(1) + eid 42L (25 bytes)
             byte[] mobMotion = buildV113SetEntityMotion(42L, 0.1f, 0.35f, 0.1f);
@@ -1223,12 +1230,12 @@ class Legacy014ProtocolBridgeTest {
         state.setPlayerEntityId(1L);
         state.trackEntity(42L, 32, 32);
 
-        // SetEntityData (0x27 -> 0xAD) al jugador local -> wireEid = -1L; tercera entidad -> 42L
+        // SetEntityData (0x27 -> 0xAD) al jugador local -> eid crudo 1L; tercera entidad -> 42L
         PacketTranslator.OutboundResult selfDataOut = PacketTranslator.translateOutbound(
                 buildV113SetEntityDataOnFire(1L), LegacyProtocol.PROTOCOL_70, true, state);
         LegacyStream sdr = LegacyStream.reader(selfDataOut.legacyPacket());
         assertEquals(0xAD, sdr.readByte());
-        assertEquals(-1L, sdr.readLongBE());
+        assertEquals(1L, sdr.readLongBE());
 
         PacketTranslator.OutboundResult mobDataOut = PacketTranslator.translateOutbound(
                 buildV113SetEntityDataOnFire(42L), LegacyProtocol.PROTOCOL_70, true, state);

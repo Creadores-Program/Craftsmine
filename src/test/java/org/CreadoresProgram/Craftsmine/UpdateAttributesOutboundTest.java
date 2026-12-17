@@ -13,20 +13,21 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
 
 /**
  * Verificacion independiente de translateUpdateAttributesOutbound contra el encoder real de
- * Nukkit-MOT P113 (DataPacket.putEntityUniqueId -> putUnsignedVarInt sin zigzag) y el formato
- * binario de MySoft / Multiversion-API / Nukkit-Retro para P41-70, P80-84 y P90-112.
+ * Nukkit-MOT P113 (UpdateAttributesPacket.encode: putEntityRuntimeId -> putUnsignedVarLong post
+ * commit 98a0c7f) y el formato binario de MySoft / Multiversion-API / Nukkit-Retro para
+ * P41-70, P80-84 y P90-112.
  */
 class UpdateAttributesOutboundTest {
 
     /**
      * Simula exactamente lo que emite Nukkit-MOT P113 (UpdateAttributesPacket.encode,
-     * rama protocol < v1_2_0): DataPacket.putEntityUniqueId -> putUnsignedVarInt(eid) sin zigzag
+     * rama protocol < v1_2_0 post commit 98a0c7f): putEntityRuntimeId -> putUnsignedVarLong(eid)
      * + putUnsignedVarInt(count) + por atributo: putLFloat(min/max/value/default), putString(name).
      */
     private byte[] buildV113Packet(long entityId, Object[][] attrs) {
         LegacyStream w = LegacyStream.writer(128);
         w.writeByte(ProtocolInfo_v113.UPDATE_ATTRIBUTES_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) entityId); // DataPacket.putEntityUniqueId (< v1_2_0) = UnsignedVarInt
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, entityId); // putEntityRuntimeId = UnsignedVarLong
         w.writeUnsignedVarInt(attrs.length);
         for (Object[] a : attrs) {
             w.writeFloatLE((float) a[0]); // min (LFloat)
@@ -235,10 +236,32 @@ class UpdateAttributesOutboundTest {
         assertEquals(20f, r105.readFloatLE());
         assertEquals("minecraft:player.hunger", r105.readString(LegacyProtocol.PROTOCOL_105));
         assertEquals(0, r105.remaining());
+
+        // 0.14.x (41-70): paridad de cable con el eid crudo de StartGamePacket. El paquete real
+        // v113 codifica el eid con putEntityRuntimeId (UnsignedVarLong, byte 0x01 para eid=1
+        // tanto pre como post commit) y translateUpdateAttributesOutbound debe re-exponer el
+        // valor real 1L en el longBE del wire 0.14 — no un eid unzigzag inexistente.
+        PacketTranslator.OutboundResult res70 =
+                PacketTranslator.translateOutbound(rawNukkit, LegacyProtocol.PROTOCOL_70, true);
+        LegacyStream r70 = LegacyStream.reader(res70.legacyPacket());
+        assertEquals(0xA6, r70.readByte());
+        assertEquals(1L, r70.readLongBE());
+        assertEquals(2, r70.readShortBE());
+        assertEquals(0f, r70.readFloatBE());
+        assertEquals(20f, r70.readFloatBE());
+        assertEquals(13.5f, r70.readFloatBE());
+        assertEquals("generic.health", r70.readString(LegacyProtocol.PROTOCOL_70));
+        assertEquals(0f, r70.readFloatBE());
+        assertEquals(20f, r70.readFloatBE());
+        assertEquals(11f, r70.readFloatBE());
+        assertEquals("player.hunger", r70.readString(LegacyProtocol.PROTOCOL_70));
+        assertEquals(0, r70.remaining());
     }
 
     /**
-     * Regresion 0.14.x (41-70): NO alterar la paridad existente con StartGamePacket en 0.14.x.
+     * Regresion 0.14.x (41-70): el eid de UpdateAttributes fluye crudo y coincide con el eid
+     * real de StartGamePacket en 0.14.x (post commit 98a0c7f ya no se conserva la lectura
+     * zigzag del workaround pre-commit, que escribia un eid inexistente y desincronizaba vida).
      */
     @Test
     void test014ParityUnchanged() {
@@ -251,7 +274,7 @@ class UpdateAttributesOutboundTest {
             assertFalse(res.suppress());
             LegacyStream r = LegacyStream.reader(res.legacyPacket());
             assertEquals(0xA6, r.readByte());
-            assertEquals(-1L, r.readLongBE()); // mismo wire eid que translateStartGameOutbound en 0.14.x
+            assertEquals(1L, r.readLongBE()); // mismo wire eid crudo que translateStartGameOutbound en 0.14.x
             assertEquals(1, r.readShortBE());
             assertEquals(0f, r.readFloatBE());
             assertEquals(20f, r.readFloatBE());

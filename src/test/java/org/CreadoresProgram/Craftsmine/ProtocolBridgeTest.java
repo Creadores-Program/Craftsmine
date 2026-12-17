@@ -359,10 +359,11 @@ class ProtocolBridgeTest {
         assertEquals("Titulo", tr.readString(LegacyProtocol.PROTOCOL_84));
         assertEquals("Bienvenido", tr.readString(LegacyProtocol.PROTOCOL_84));
 
-        // 2) UpdateAttributesPacket: Nukkit-MOT v113 (< v1_2_0) usa putUnsignedVarInt(eid) sin zigzag + mapeo minecraft:health -> generic.health + filtro
+        // 2) UpdateAttributesPacket: Nukkit-MOT v113 (< v1_2_0) usa putEntityRuntimeId -> putUnsignedVarLong(eid)
+        //    post commit 98a0c7f + mapeo minecraft:health -> generic.health + filtro
         LegacyStream attrV113 = LegacyStream.writer(96);
         attrV113.writeByte(ProtocolInfo_v113.UPDATE_ATTRIBUTES_PACKET & 0xFF);
-        attrV113.writeUnsignedVarInt(1);
+        attrV113.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 1L);
         attrV113.writeUnsignedVarInt(2);
         attrV113.writeFloatLE(0f);
         attrV113.writeFloatLE(20f);
@@ -453,9 +454,10 @@ class ProtocolBridgeTest {
         openV113.writeByte(2); // windowId
         openV113.writeByte(0); // CONTAINER
         openV113.writeBlockPosition(LegacyProtocol.PROTOCOL_113, 10, 64, 20);
-        // Nukkit-MOT DataPacket.putEntityUniqueId (DataPacket.java:157-163): en v113 (< v1_2_0) el eid
-        // viaja como UnsignedVarInt de 32 bits: -1 -> ff ff ff ff 0f (no VarLong zigzag 0x01).
-        openV113.writeUnsignedVarInt(-1);
+        // Nukkit-MOT v113 escribe el eid del ContainerOpenPacket con putEntityUniqueId ->
+        // putVarLong zigzag (commit 98a0c7f elimino el override UnsignedVarInt de DataPacket):
+        // -1 -> 0x01, igual que el hex de regresion LEGACY_113 "0B0014400F01" de Nukkit-MOT.
+        openV113.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, -1L);
         PacketTranslator.OutboundResult open015 = PacketTranslator.translateOutbound(openV113.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
         LegacyStream or015 = LegacyStream.reader(open015.legacyPacket());
         assertEquals(0x2a, or015.readByte());
@@ -1391,7 +1393,9 @@ class ProtocolBridgeTest {
         LegacyStream creativePkt = LegacyStream.writer(v110Creative.size() * 24 + 32);
         creativePkt.writeByte(ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET & 0xFF);
         creativePkt.writeUnsignedVarInt(0x79);
-        creativePkt.writeUnsignedVarInt(1); // eid como UnsignedVarInt 32-bit (Nukkit-MOT v113)
+        // eid como VarLong zigzag (Nukkit-MOT v113: ContainerSetContentPacket_v113.encode ->
+        // putEntityUniqueId; LEGACY_113_CONTAINER_SET_CONTENT_HEX "00160000" = eid 11 -> 0x16)
+        creativePkt.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 1L);
         creativePkt.writeUnsignedVarInt(v110Creative.size());
         for (Item item : v110Creative) {
             byte[] nbt = new byte[0];
@@ -1482,8 +1486,8 @@ class ProtocolBridgeTest {
         assertFalse(LegacyContentMapper.isItemExistentInV113(325, 2));
 
         // SetEntityData DATA_FLAG_HAS_COLLISION (bit 48) + bit shifts en 110 y 105
-        // NOTA: el eid se serializa como Nukkit-MOT v113 real (DataPacket.putEntityUniqueId ->
-        // putUnsignedVarInt para protocol < v1_2_0, DataPacket.java:151-158), NO como VarLong zigzag.
+        // NOTA: el eid se serializa como Nukkit-MOT v113 real (putEntityRuntimeId ->
+        // putUnsignedVarLong para protocol < v1_2_0 post commit 98a0c7f).
         LegacyStream metaV113 = LegacyStream.writer(32);
         metaV113.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
         metaV113.writeUnsignedVarLong(1L);
@@ -1725,10 +1729,10 @@ class ProtocolBridgeTest {
         // (MobEffectPacket.php:54-87: VarInt/UnsignedVarLong desde PROTOCOL_90).
 
         // MobEffect v113 real (Nukkit-MOT MobEffectPacket.java:44-51 con putEntityRuntimeId ->
-        // putUnsignedVarInt en protocol < v1_2_0, DataPacket.java:175-181): ADD de Speed (1)
+        // putUnsignedVarLong en protocol < v1_2_0, post commit 98a0c7f): ADD de Speed (1)
         LegacyStream effectV113 = LegacyStream.writer(24);
         effectV113.writeByte(ProtocolInfo_v113.MOB_EFFECT_PACKET & 0xFF);
-        effectV113.writeUnsignedVarInt(77); // eid: Nukkit-MOT lo escribe como UnsignedVarInt
+        effectV113.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 77L); // eid: Nukkit-MOT lo escribe como UnsignedVarLong (putEntityRuntimeId)
         effectV113.writeByte(1);            // EVENT_ADD
         effectV113.writeVarInt(1);          // effectId Speed
         effectV113.writeVarInt(0);          // amplifier
@@ -1823,11 +1827,12 @@ class ProtocolBridgeTest {
 
     private static byte[] mobEffectV113(int effectId) {
         // MobEffect v113 real (Nukkit-MOT MobEffectPacket.java:44-51, protocolo 113 < v1_20_70:
-        // sin tick): pid + eid UVarInt + eventId byte + effectId/amplifier VarInt + particles bool
-        // + duration VarInt
+        // sin tick): pid + eid putEntityRuntimeId -> UVarLong (byte 0x4D = 77 para eids < 128,
+        // identico pre/post commit 98a0c7f) + eventId byte + effectId/amplifier VarInt +
+        // particles bool + duration VarInt
         LegacyStream effectV113 = LegacyStream.writer(24);
         effectV113.writeByte(ProtocolInfo_v113.MOB_EFFECT_PACKET & 0xFF);
-        effectV113.writeUnsignedVarInt(77);
+        effectV113.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 77L);
         effectV113.writeByte(1);            // EVENT_ADD
         effectV113.writeVarInt(effectId);
         effectV113.writeVarInt(0);
@@ -1838,13 +1843,14 @@ class ProtocolBridgeTest {
 
     @Test
     void translatesSneakEchoSetEntityDataWithHighEntityIdsFor015() {
-        // Bug del Shift en 80-84: Nukkit-MOT v113 escribe el eid de SetEntityData con
-        // putEntityUniqueId -> putUnsignedVarInt (DataPacket.java:151-158, protocol < v1_2_0=137;
-        // SetEntityDataPacket.java:38-39). translateSetEntityDataOutbound lo leia con VarLong
-        // zigzag, que solo coincide con unsigned para eids < 64: con eids >= 64 (habitual en
-        // partidas reales, el eid crece con cada drop/mob) el cliente 0.15.x recibia un eid
-        // inexistente y descartaba el paquete, por lo que el sneak nunca se visualizaba.
-        // Mismo patron ya documentado en translateRemoveEntityOutbound para RemoveEntity.
+        // Bug historico del Shift en 80-84: la version PRE commit 98a0c7f de Nukkit-MOT escribia
+        // el eid de SetEntityData con putEntityUniqueId -> putUnsignedVarInt (override de
+        // DataPacket.java:151-158, protocol < v1_2_0=137; SetEntityDataPacket.java:38-39) y un
+        // lector VarLong zigzag solo coincide con unsigned para eids < 64: con eids >= 64
+        // (habitual en partidas reales, el eid crece con cada drop/mob) el cliente 0.15.x
+        // recibia un eid inexistente y descartaba el paquete, por lo que el sneak nunca se
+        // visualizaba. Post 98a0c7f el nucleo escribe putEntityRuntimeId -> putUnsignedVarLong
+        // y la lectura readUnsignedVarLong es la codificacion nativa exacta.
         long playerEid = 100L; // >= 64: zigzag(100)=200 != 100
 
         // 1) SetEntityDataPacket v113 real: pid 0x27 + UnsignedVarInt(eid) + metadata

@@ -1484,8 +1484,9 @@ public final class LegacyContentMapper {
 
     /**
      * Filtra y traduce EntityEventPacket (0x1c -> 0xA4 en 0.14.x / 0x18 en 0.15.x / 0x1D en 0.16+)
-     * evitando IDs de eventos desconocidos en <= 0.15.x y ajustando el entityRuntimeId local al
-     * wireEid de StartGamePacket (0x95) en 0.14.x para reproducir la animacion de golpe/muerte.
+     * evitando IDs de eventos desconocidos en <= 0.15.x y conservando el entityRuntimeId crudo,
+     * que en 0.14.x coincide con el eid real de StartGamePacket (0x95) para reproducir la
+     * animacion de golpe/muerte del propio jugador.
      */
     public static PacketTranslator.OutboundResult translateEntityEventOutbound(
             byte[] v113Payload,
@@ -1522,11 +1523,9 @@ public final class LegacyContentMapper {
             return PacketTranslator.OutboundResult.drop(false);
         }
 
-        long wireEid = PacketTranslator.toLegacy014EntityId(dst, eid, state);
-
         LegacyStream out = LegacyStream.writer(16);
         out.writeByte(legacyId & 0xFF);
-        out.writeEntityRuntimeId(dst, wireEid);
+        out.writeEntityRuntimeId(dst, eid);
         out.writeByte(event);
         if (!dst.isBefore90()) {
             out.writeVarInt(data);

@@ -63,8 +63,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * Estos tests fijan el contrato del camino de paquetes para que futuros cambios no rompan la
  * paridad de era verificada:
  *  - Entrada: InteractPacket ATTACK 0.15 -> v113 0x21 byte-exacto.
- *  - Salida: EntityEventPacket HURT (v113 0x1c) -> 0x18 con eid SIN remapear zigzag en 80-84
- *    (el remapeo wireEid de StartGame es exclusivo de 41-70, PacketTranslator.toLegacy014EntityId).
+ *  - Salida: EntityEventPacket HURT (v113 0x1c) -> 0x18 con eid SIN remapear en 80-84
+ *    (el eid crudo coincide con el de StartGamePacket en todas las familias post 98a0c7f).
  *  - Salida: AnimatePacket SWING -> 0x27 accion byte plano + eid longBE en 80-84.
  */
 class InteractAttackCreativeRegressionTest {
@@ -109,10 +109,9 @@ class InteractAttackCreativeRegressionTest {
 
     /**
      * Cuando el nucleo SI difunde dano (objetivo NO creativo), el HURT_ANIMATION (v113 0x1c,
-     * event=2) debe llegar al cliente 0.15 como 0x18 con eid longBE del runtime id SIN el
-     * remapeo zigzag wireEid: ese remapeo es exclusivo de 41-70 (toLegacy014EntityId solo
-     * aplica con isBefore80(), porque el StartGame 0.14 usa entityUniqueId zigzag y el 0.15
-     * usa entityRuntimeId directo).
+     * event=2) debe llegar al cliente 0.15 como 0x18 con eid longBE del runtime id crudo:
+     * el eid coincide con el de StartGamePacket en todas las familias (sin remapeo), tanto
+     * en 0.14.x como en 0.15.x (el adaptador toLegacy014EntityId ya fue eliminado).
      */
     @Test
     void entityEventHurtOutbound015KeepsRuntimeEidUnmapped() {
@@ -134,20 +133,21 @@ class InteractAttackCreativeRegressionTest {
         byte[] legacy = out.legacyPacket();
         assertEquals(0x18, legacy[0] & 0xFF, "ENTITY_EVENT 0.15");
         LegacyStream reader = LegacyStream.reader(legacy, 1, legacy.length - 1);
-        // El eid debe pasar INTACTO: 77 no debe convertirse a zigzag (-39) como en 0.14
+        // El eid debe pasar INTACTO: el jugador local recibe su eid crudo en 80-84
         assertEquals(77L, reader.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84),
-                "80-84 no aplica el remapeo wireEid de StartGame 0.14");
+                "80-84 conserva el eid crudo igual que StartGamePacket");
         assertEquals(2, reader.readByte(), "event HURT_ANIMATION preservado");
         assertEquals(0, reader.remaining(), "0.15 EntityEvent no lleva campo data");
     }
 
     /**
-     * Contraste 41-70: para el jugador LOCAL, el eid SI se remapea al wireEid zigzag del
-     * StartGamePacket 0.14 (mecanismo de PR #25). Este test garantiza que la correccion de
-     * 0.14 no se filtre a 80-84 ni viceversa.
+     * Contraste 41-70: para el jugador LOCAL, el eid fluye crudo y coincide con el eid real
+     * que StartGamePacket escribio en 0.14 (post commit 98a0c7f el wire v113 es VarLong zigzag
+     * y el adaptador toLegacy014EntityId ya no es necesario). Este test garantiza que el eid
+     * viaja igual en todas las familias (41-70 y 80-84).
      */
     @Test
-    void entityEventHurtOutbound014RemapsOnlyLocalPlayerEid() {
+    void entityEventHurtOutbound014KeepsRawEidForLocalPlayer() {
         long victimEid = 77L;
 
         LegacyStream hurtV113 = LegacyStream.writer(16);
@@ -163,9 +163,9 @@ class InteractAttackCreativeRegressionTest {
         );
         assertFalse(out.suppress());
         LegacyStream reader = LegacyStream.reader(out.legacyPacket(), 1, out.legacyPacket().length - 1);
-        // (77 >>> 1) ^ -(77 & 1) = 38 ^ -1 = -39: wireEid zigzag esperado en 0.14
-        assertEquals(-39L, reader.readEntityRuntimeId(LegacyProtocol.PROTOCOL_70),
-                "0.14 remapea el eid del jugador local al wireEid de StartGame");
+        // El eid del jugador local viaja crudo en 0.14.x, igual que en 0.15.x
+        assertEquals(77L, reader.readEntityRuntimeId(LegacyProtocol.PROTOCOL_70),
+                "0.14 conserva el eid crudo del jugador local, igual que StartGamePacket");
     }
 
     /**

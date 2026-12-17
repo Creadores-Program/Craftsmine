@@ -107,12 +107,13 @@ public class BoatVehicleMove4184RegressionTest {
         out.writeBoolean(onGround);
     }
 
-    /** Wire v113 SetEntityLinkPacket (0x29): from unsigned varlong (vehiculo) + to unsigned varlong (jinete) + type byte. */
+    /** Wire v113 SetEntityLinkPacket (0x29): from VarLong zigzag (vehiculo) + to VarLong zigzag (jinete) + type byte. */
     private static byte[] setEntityLinkV113Wire(long from, long to, int type) {
         LegacyStream out = LegacyStream.writer(16);
         out.writeByte(0x29);
-        out.writeUnsignedVarLong(from);
-        out.writeUnsignedVarLong(to);
+        // Post commit 98a0c7f de Nukkit-MOT: putEntityUniqueId -> putVarLong zigzag
+        out.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, from);
+        out.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, to);
         out.writeByte(type);
         return out.toByteArray();
     }
@@ -174,20 +175,20 @@ public class BoatVehicleMove4184RegressionTest {
 
     @Test
     void ridingSelfMove014WithWrapperAlsoDerives() {
-        // 0.14 con wrapper 0x8e y eid zigzag del propio jugador (la forma 0.14 real): alineado por
-        // translateMovePlayerInbound014Result y con el 0x12 derivado igualmente.
+        // 0.14 con wrapper 0x8e y eid crudo del propio jugador (la forma 0.14 real post
+        // commit 98a0c7f: el cliente ecoa el eid tal como lo recibio en StartGamePacket):
+        // alineado por translateMovePlayerInbound014Result y con el 0x12 derivado igualmente.
         LegacySessionState state = stateRiding(70, 42L, 77L);
-        long wireEid = (42L >>> 1) ^ -(42L & 1L); // zigzag de 42 -> 21
         // headYaw_wire = 270 -> boatYaw = 0; y_wire = 60 -> barco.y = 59.0
-        byte[] wire = movePlayer014Wire(wireEid, 5.0f, 60.0f, 8.0f, 315.0f, 270.0f, 0.0f, false, true);
+        byte[] wire = movePlayer014Wire(42L, 5.0f, 60.0f, 8.0f, 315.0f, 270.0f, 0.0f, false, true);
 
         assertTrue(LegacyPipelineHandler.isRidingVehicleMovePlayerInbound(wire, LegacyProtocol.PROTOCOL_70, state),
-                "0.14 montado con wrapper 0x8e y eid zigzag propio: el disparador es la montura, no el eid");
+                "0.14 montado con wrapper 0x8e y eid crudo propio: el disparador es la montura, no el eid");
         byte[] canonical = LegacyPipelineHandler.buildLegacyVehicleMoveAbsoluteInbound(wire, LegacyProtocol.PROTOCOL_70, state);
         assertEquals(0x12, canonical[0] & 0xFF);
 
         cn.nukkit.network.protocol.MoveEntityAbsolutePacket pk = decodeCanonicalV113(canonical);
-        assertEquals(77L, pk.eid, "vehiculo rastreado (77), no el eid del wire (21 zigzag)");
+        assertEquals(77L, pk.eid, "vehiculo rastreado (77), no el eid del wire (42)");
         assertEquals(5.0f, (float) pk.x, 1e-4f);
         assertEquals(59.375f, (float) pk.y, 1e-4f, "60.0 - 1.0 + 0.375");
         assertEquals(8.0f, (float) pk.z, 1e-4f);
