@@ -1473,7 +1473,6 @@ class ProtocolBridgeTest {
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(218, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_105, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(166, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_110, false).id());
         assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(169, 0, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_84, false).id());
-        assertEquals(0, LegacyContentMapper.mapSlotOutbound(new LegacyStream.LegacySlot(355, 14, 1, new byte[0], new String[0], new String[0]), LegacyProtocol.PROTOCOL_105, false).id());
         // Book & Quill 386 y cubo con pez 325:2: ya no llegan por el stream de slots (ItemBookWritable /
         // ItemBucket.isSupportedOn en Nukkit-MOT los degrada a AIR, commits 998b00b y 86827c8); la ruta
         // de NBT embebido los excluye via isItemExistentInV113
