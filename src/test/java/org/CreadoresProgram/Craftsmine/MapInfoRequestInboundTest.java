@@ -24,9 +24,10 @@ import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
  * Por eso el mapId del request debe conservar exactamente el mismo valor en los dos formatos:
  * LongBE(era) -> VarLong zigzag(v113) sin perdida.
  *
- * El nucleo v113 crea ItemMap con map_uuid LongTag (putLong) y los slots inbound legados ya se
- * normalizan StringTag -> LongTag en el cuello de botella writeSlot(113) (MapUuidInboundNormalizationTest),
- * asi que el unico punto donde el mapId puede corromperse es esta traduccion.
+ * El nucleo v113 crea ItemMap con map_uuid LongTag (putLong) y los slots inbound legados viajan
+ * verbatim con el map_uuid StringTag de la era (MapUuidInboundNormalizationTest): Nukkit-MOT lo
+ * normaliza al reconstituir el ItemMap (ItemMap.normalizeMapId), asi que el unico punto donde el
+ * mapId puede corromperse es esta traduccion.
  */
 class MapInfoRequestInboundTest {
 

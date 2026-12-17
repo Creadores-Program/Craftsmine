@@ -2,7 +2,6 @@ package org.CreadoresProgram.Craftsmine.protocol;
 
 import cn.nukkit.nbt.NBTIO;
 import cn.nukkit.nbt.tag.CompoundTag;
-import cn.nukkit.nbt.tag.IntTag;
 import cn.nukkit.nbt.tag.ListTag;
 import cn.nukkit.nbt.tag.LongTag;
 import cn.nukkit.nbt.tag.ShortTag;
@@ -351,43 +350,6 @@ public final class LegacyNbtConverter {
     }
 
     /**
-     * Inversa exacta de la traduccion de salida map_uuid Long->String (L328-331 y
-     * sanitizeTileCompound ItemFrame L243-246): convierte map_uuid StringTag (formato de la era
-     * 0.14.x/0.15.x, Nukkit-Retro ItemMap.java:36 putString) de vuelta a LongTag antes de que el
-     * slot llegue al nucleo v113. Sin esta normalizacion, el ItemMap vivo queda con StringTag y
-     * CompoundTag.getLong("map_uuid") (CompoundTag.java:304) lanza ClassCastException al manejar
-     * MapInfoRequestPacket. Misma regla que MySoft al decodificar slots < 130
-     * (NetworkBinaryStream.php L339-340). Idempotente: devuelve la referencia original si el NBT
-     * ya es canonico (no contiene un StringTag map_uuid); devuelve new byte[0] identico si no hay NBT.
-     */
-    public static byte[] normalizeMapUuidToLong(byte[] littleEndianNbt) {
-        if (littleEndianNbt == null || littleEndianNbt.length == 0) {
-            return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
-        }
-        try (ByteArrayInputStream bais = new ByteArrayInputStream(littleEndianNbt)) {
-            Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, false);
-            if (!(parsed instanceof CompoundTag compound)) {
-                return littleEndianNbt;
-            }
-            if (!(compound.get("map_uuid") instanceof StringTag mapUuidStr)) {
-                return littleEndianNbt;
-            }
-            long value;
-            try {
-                value = Long.parseLong(mapUuidStr.data.trim());
-            } catch (NumberFormatException nfe) {
-                return littleEndianNbt;
-            }
-            CompoundTag copy = compound.copy();
-            copy.remove("map_uuid");
-            copy.putLong("map_uuid", value);
-            return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
-        } catch (IOException | RuntimeException e) {
-            return littleEndianNbt;
-        }
-    }
-
-    /**
      * Quita "Colors" (el PNG cache del render del lado servidor de Nukkit-MOT) del NBT de un
      * item mapa en el wire hacia clientes 0.14/0.15. El cliente 0.14.3 real jamas lo lee del
      * item: MapItem::getMapId solo hace getString("map_uuid") (libminecraftpe.so 0x0051DA21) y
@@ -413,6 +375,42 @@ public final class LegacyNbtConverter {
             }
             CompoundTag copy = compound.copy();
             copy.remove("Colors");
+            return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException | RuntimeException e) {
+            return littleEndianNbt;
+        }
+    }
+
+    /**
+     * Garantiza que el map_uuid de un slot de mapa salga como StringTag decimal en el wire hacia
+     * la familia 0.14 (protocolos 41-70). El cliente real 0.14.3 lee el id del mapa con
+     * MapItem::getMapId = atol(getString("map_uuid")) (libminecraftpe.so 0x0051DA21: lookup del
+     * tag por nombre + parseo decimal base 10; ante LongTag la busqueda por nombre falla y el
+     * id se resuelve a -1), por lo que el reemplazo Long->String es obligatorio en ese rango.
+     * <p>
+     * Ambito: solo aplica al flujo de supervivencia en la practica — los mapas de la lista
+     * creativa de la era viajan sin map_uuid (inventario creativo desnudo), asi que en creativo
+     * esto es no-op nativo y el uuid solo existe en el ciclo de inventario/eco de supervivencia.
+     * <p>
+     * Idempotente y defensiva: devuelve la referencia original si el NBT ya es canonico de la
+     * era (StringTag ya presente o sin map_uuid) o si el parseo falla; ante LongTag reescribe
+     * una copia con StringTag decimal. Es el cinturon de seguridad del cuello de botella
+     * writeSlot(41-70) y del codificador manual 0.14, independiente de que cada traductor
+     * invoque mapSlotOutbound/sanitizeItemNbt.
+     */
+    public static byte[] ensureMapUuidStringTag(byte[] littleEndianNbt) {
+        if (littleEndianNbt == null || littleEndianNbt.length == 0) {
+            return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
+        }
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(littleEndianNbt)) {
+            Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, false);
+            if (!(parsed instanceof CompoundTag compound)
+                    || !(compound.get("map_uuid") instanceof LongTag mapUuidLong)) {
+                return littleEndianNbt;
+            }
+            CompoundTag copy = compound.copy();
+            copy.remove("map_uuid");
+            copy.putString("map_uuid", Long.toString(mapUuidLong.data));
             return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
         } catch (IOException | RuntimeException e) {
             return littleEndianNbt;

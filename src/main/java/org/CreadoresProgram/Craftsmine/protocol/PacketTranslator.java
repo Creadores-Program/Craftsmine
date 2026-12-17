@@ -1024,7 +1024,7 @@ public final class PacketTranslator {
         int zigId = 0;
         int zigAux = 0;
         int slotSize;
-        byte[] normalizedNbt = null;
+        byte[] slotNbt = null;
         if (id <= 0) {
             slotSize = 1;
         } else {
@@ -1032,12 +1032,13 @@ public final class PacketTranslator {
             int encodedMeta = meta < 0 ? 0x7FFF : (meta & 0x7FFF);
             int aux = (encodedMeta << 8) | (count & 0xFF);
             zigAux = (aux << 1) ^ (aux >> 31);
-            // Normalizar ANTES de dimensionar: StringTag->LongTag cambia la longitud del NBT,
-            // y el prefijo len (2B) y el tamanio total deben quedar coherentes.
-            normalizedNbt = nbtLen > 0
-                    ? LegacyNbtConverter.normalizeMapUuidToLong(Arrays.copyOfRange(payload, nbtOff, nbtOff + nbtLen))
+            // NBT crudo verbatim hacia el nucleo: map_uuid StringTag de la era (41-112) se
+            // resuelve en el propio nucleo v113 al reconstituir el ItemMap
+            // (Nukkit-MOT ItemMap.setCompoundTag -> normalizeMapId), ya sin ClassCastException.
+            slotNbt = nbtLen > 0
+                    ? Arrays.copyOfRange(payload, nbtOff, nbtOff + nbtLen)
                     : new byte[0];
-            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + normalizedNbt.length;
+            slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + slotNbt.length;
         }
 
         int totalLen = 1 + unsignedVarLongSize(eid) + slotSize + 3;
@@ -1050,11 +1051,11 @@ public final class PacketTranslator {
         } else {
             p = writeUnsignedVarIntTo(out, p, zigId);
             p = writeUnsignedVarIntTo(out, p, zigAux);
-            out[p++] = (byte) (normalizedNbt.length & 0xFF);
-            out[p++] = (byte) ((normalizedNbt.length >>> 8) & 0xFF);
-            if (normalizedNbt.length > 0) {
-                System.arraycopy(normalizedNbt, 0, out, p, normalizedNbt.length);
-                p += normalizedNbt.length;
+            out[p++] = (byte) (slotNbt.length & 0xFF);
+            out[p++] = (byte) ((slotNbt.length >>> 8) & 0xFF);
+            if (slotNbt.length > 0) {
+                System.arraycopy(slotNbt, 0, out, p, slotNbt.length);
+                p += slotNbt.length;
             }
             out[p++] = 0; // canPlaceOn count
             out[p++] = 0; // canDestroy count
@@ -1160,21 +1161,16 @@ public final class PacketTranslator {
             }
         }
 
-        // Normalizar ANTES de escribir: StringTag->LongTag cambia la longitud del NBT y el
-        // tamanio del buffer se calculo con nbtLens crudos. Redimensionar si crece/decrece.
-        byte[][] normalizedNbts = new byte[4][];
+        // NBT crudo verbatim hacia el nucleo: map_uuid StringTag de la era (41-112) se resuelve
+        // en el propio nucleo v113 al reconstituir el ItemMap (Nukkit-MOT
+        // ItemMap.setCompoundTag -> normalizeMapId), ya sin ClassCastException.
+        byte[][] slotNbts = new byte[4][];
         for (int i = 0; i < 4; i++) {
-            normalizedNbts[i] = nbtLens[i] > 0
-                    ? LegacyNbtConverter.normalizeMapUuidToLong(Arrays.copyOfRange(payload, nbtOffs[i], nbtOffs[i] + nbtLens[i]))
+            slotNbts[i] = nbtLens[i] > 0
+                    ? Arrays.copyOfRange(payload, nbtOffs[i], nbtOffs[i] + nbtLens[i])
                     : new byte[0];
         }
-        int writeLen = totalLen;
-        for (int i = 0; i < 4; i++) {
-            if (slotIds[i] > 0) {
-                writeLen += normalizedNbts[i].length - nbtLens[i];
-            }
-        }
-        byte[] out = new byte[writeLen];
+        byte[] out = new byte[totalLen];
         int p = 0;
         out[p++] = ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET;
         p = writeUnsignedVarLongTo(out, p, eid);
@@ -1188,7 +1184,7 @@ public final class PacketTranslator {
                 int zigAux = (aux << 1) ^ (aux >> 31);
                 p = writeUnsignedVarIntTo(out, p, zigId);
                 p = writeUnsignedVarIntTo(out, p, zigAux);
-                byte[] slotNbt = normalizedNbts[i];
+                byte[] slotNbt = slotNbts[i];
                 out[p++] = (byte) (slotNbt.length & 0xFF);
                 out[p++] = (byte) ((slotNbt.length >>> 8) & 0xFF);
                 if (slotNbt.length > 0) {
@@ -2304,6 +2300,9 @@ public final class PacketTranslator {
 
         if (dst.isBefore80()) {
             long wireEid = toLegacy014EntityId(dst, eid, state);
+            // Familia 0.14 (41-70): forzar map_uuid a StringTag de la era ANTES de dimensionar
+            // (legacy014SlotSize/writeLegacy014SlotTo calculan ambos desde slot.nbt()).
+            item = forceEraMapUuidString(item);
             byte[] out = new byte[8 + legacy014SlotSize(item) + 2];
             writeLongBE(out, 0, wireEid);
             int p = writeLegacy014SlotTo(out, 8, item);
@@ -2340,6 +2339,12 @@ public final class PacketTranslator {
             LegacyStream.LegacySlot s3 = in.remaining() > 0
                     ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
                     : LegacyStream.LegacySlot.AIR;
+            // Familia 0.14 (41-70): forzar map_uuid a StringTag de la era ANTES de dimensionar
+            // (legacy014SlotSize/writeLegacy014SlotTo calculan ambos desde slot.nbt()).
+            s0 = forceEraMapUuidString(s0);
+            s1 = forceEraMapUuidString(s1);
+            s2 = forceEraMapUuidString(s2);
+            s3 = forceEraMapUuidString(s3);
             int totalLen = 8
                     + legacy014SlotSize(s0)
                     + legacy014SlotSize(s1)
@@ -2361,6 +2366,26 @@ public final class PacketTranslator {
             out.writeSlot(dst, armor);
         }
         return out.toByteArray();
+    }
+
+    /**
+     * Cinturon de seguridad del codificador manual 0.14: garantiza map_uuid StringTag decimal en
+     * el slot que viaja a la familia 0.14 (41-70) — MapItem::getMapId del cliente real es
+     * atol(getString("map_uuid")) (libminecraftpe.so 0x0051DA21: lookup del tag por nombre +
+     * parseo decimal; ante LongTag la busqueda falla y el id se resuelve a -1). Idempotente:
+     * no-op si ya es StringTag de la era o no hay map_uuid (lista creativa desnuda de la era);
+     * en la practica solo toca el flujo de supervivencia. Debe invocarse ANTES de
+     * legacy014SlotSize/writeLegacy014SlotTo: ambos dimensionan desde slot.nbt() y la
+     * reescritura cambia la longitud del NBT.
+     */
+    private static LegacyStream.LegacySlot forceEraMapUuidString(LegacyStream.LegacySlot slot) {
+        if (slot == null || slot.id() <= 0 || slot.nbt() == null || slot.nbt().length == 0) {
+            return slot;
+        }
+        byte[] fixed = LegacyNbtConverter.ensureMapUuidStringTag(slot.nbt());
+        return fixed == slot.nbt()
+                ? slot
+                : new LegacyStream.LegacySlot(slot.id(), slot.meta(), slot.count(), fixed, slot.canPlaceOn(), slot.canDestroy());
     }
 
     private static int legacy014SlotSize(LegacyStream.LegacySlot slot) {
