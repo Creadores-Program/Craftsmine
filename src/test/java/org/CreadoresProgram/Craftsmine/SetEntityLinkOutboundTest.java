@@ -23,15 +23,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * Multiversion-014 legacy/p70 + legacy/p84 SetEntityLinkPacket.php:47-52: Long BE 64 bits
  * + type byte, sin immediate. IDs por familia: p70 Info.php:71 = 0xaf, p84 Info.php:73 = 0x24
  * (MySoft PacketsIds81.php = 0x24, PacketsIds91.php = 0x28). v113 escribe los ids como
- * UnsignedVarInt (DataPacket.java:157-163, protocol &lt; v1_2_0=137).</p>
+ * VarLong zigzag (BinaryStream.putEntityUniqueId, post commit 98a0c7f de Nukkit-MOT).</p>
  */
 class SetEntityLinkOutboundTest {
 
     private static byte[] linkV113(long from, long to, int type) {
         LegacyStream out = LegacyStream.writer(16);
         out.writeByte(ProtocolInfo_v113.SET_ENTITY_LINK_PACKET & 0xFF);
-        out.writeUnsignedVarLong(from); // vehicleUniqueId
-        out.writeUnsignedVarLong(to);   // riderUniqueId
+        out.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, from); // vehicleUniqueId (VarLong zigzag)
+        out.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, to);   // riderUniqueId (VarLong zigzag)
         out.writeByte(type);
         return out.toByteArray();
     }
@@ -75,9 +75,10 @@ class SetEntityLinkOutboundTest {
     }
 
     @Test
-    void linkTo014RemapsOnlyLocalPlayerEid() {
-        // 0.14.x (before80): StartGame escribe el eid del jugador local zigzagueado y el cliente
-        // solo reconoce ese valor (PacketTranslator.toLegacy014EntityId, PacketTranslator.java:384-395).
+    void linkTo014KeepsRawEidForLocalPlayer() {
+        // 0.14.x (before80): post commit 98a0c7f de Nukkit-MOT, StartGamePacket escribe el eid
+        // del jugador local crudo y TODO paquete del propio jugador debe usar ese mismo valor
+        // (sin el unzigzag del adaptador toLegacy014EntityId, ya eliminado).
         LegacySessionState state = new LegacySessionState(
                 DefaultChannelId.newInstance(), new InetSocketAddress("127.0.0.1", 31337), 60);
         state.setPlayerEntityId(200L);
@@ -86,8 +87,8 @@ class SetEntityLinkOutboundTest {
         assertFalse(res.suppress());
         LegacyStream r = LegacyStream.reader(res.legacyPacket());
         assertEquals(0xAF, r.readByte());
-        assertEquals(300L, r.readLongBE());                        // vehiculo: identidad
-        assertEquals(100L, r.readLongBE());                        // (200>>>1)^-(200&1) = 100
+        assertEquals(300L, r.readLongBE());                        // vehiculo: crudo
+        assertEquals(200L, r.readLongBE());                        // jinete local: crudo, igual que StartGame
         assertEquals(1, r.readByte());
     }
 
@@ -128,8 +129,8 @@ class SetEntityLinkOutboundTest {
         assertFalse(res.suppress());
         LegacyStream r = LegacyStream.reader(res.legacyPacket());
         assertEquals(0x28, r.readByte()); // MySoft PacketsIds91.php
-        assertEquals(100L, r.readUnsignedVarLong());
-        assertEquals(200L, r.readUnsignedVarLong());
+        assertEquals(100L, r.readEntityUniqueId(LegacyProtocol.PROTOCOL_91));
+        assertEquals(200L, r.readEntityUniqueId(LegacyProtocol.PROTOCOL_91));
         assertEquals(1, r.readByte());
         assertEquals(0, r.remaining());
     }

@@ -64,23 +64,24 @@ public final class SetEntityLinkOutbound {
         //   - Nukkit-Retro EntityVehicle.java:107-108 asigna slot1=getId() del VEHICULO
         //     ("//Weird Weird Weird", this=EntityVehicle) y slot2=getId() del JINETE (param entity).
         //
-        // Lectura v113: DataPacket.java:157-163 (protocol < v1_2_0=137) escribe AMBOS ids con
-        // putEntityUniqueId -> putUnsignedVarInt SIN zigzag. Leerlos con readEntityUniqueId
-        // (VarLong zigzag) corromperia el valor (p.ej. eid 100 -> 50), el mismo bug ya corregido
-        // en PacketTranslator.translateSetEntityDataOutbound y translateRemoveEntityOutbound.
+        // Lectura v113: post commit 98a0c7f de Nukkit-MOT (eliminado el override DataPacket
+        // .putEntityUniqueId -> putUnsignedVarInt de protocol < v1_2_0), AMBOS ids viajan como
+        // VarLong zigzag (BinaryStream.putEntityUniqueId -> putVarLong,
+        // SetEntityLinkPacket.java:30-35). readEntityUniqueId decodifica el valor real que
+        // AddPlayer/AddEntity expusieron en el spawn de cada familia.
         LegacyStream in = LegacyStream.reader(v113Packet, 1, v113Packet.length - 1);
-        long from = in.readUnsignedVarLong();
-        long to = in.readUnsignedVarLong();
+        long from = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        long to = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
         int type = in.readByte();
         trackRidingVehicle(state, from, to, type);
         LegacyStream out = LegacyStream.writer(24);
         out.writeByte(legacyId & 0xFF);
-        // writeEntityUniqueId(<90) = writeLongBE (LegacyStream.java:448-454). toLegacy014EntityId
-        // remapea el eid del JUGADOR LOCAL en 0.14.x: StartGame escribe ese eid zigzagueado y el
-        // cliente solo reconoce ese valor (PacketTranslator.java:384-395); para el resto (otros
-        // players via AddPlayer raw, mobs, vehiculos) es identidad, igual que en los demas packets.
-        out.writeEntityUniqueId(dst, PacketTranslator.toLegacy014EntityId(dst, from, state));
-        out.writeEntityUniqueId(dst, PacketTranslator.toLegacy014EntityId(dst, to, state));
+        // writeEntityUniqueId(<90) = writeLongBE (LegacyStream.java:448-454). Los ids fluyen
+        // crudos: el eid del JUGADOR LOCAL coincide con el que StartGamePacket escribio en 0.14.x
+        // (post commit 98a0c7f ya no se zigzaguea al re-exponerlo) y el resto matchea el
+        // AddPlayer/AddEntity raw de cada familia (otros players, mobs, vehiculos).
+        out.writeEntityUniqueId(dst, from);
+        out.writeEntityUniqueId(dst, to);
         out.writeByte(type);
         return PacketTranslator.OutboundResult.forward(out.toByteArray());
     }
@@ -93,10 +94,10 @@ public final class SetEntityLinkOutbound {
      *
      * Orden del wire v113 (SetEntityLinkPacket.encode:32-33 + Entity.broadcastLinkPacket
      * Entity.java:2532-2539): from = vehicleUniqueId (vehiculo), to = riderUniqueId (jinete),
-     * ambos unsigned varint sin zigzag (DataPacket.getEntityUniqueId protocol &lt; v1_2_0). Tipos
-     * (SetEntityLinkPacket.java:10-12): TYPE_REMOVE=0, TYPE_RIDE=1, TYPE_PASSENGER=2. El link se
-     * difunde a TODOS los viewers, por lo que solo se aprende cuando el jinete del link es el
-     * jugador de esta sesion (to == playerEntityId, fijado por translateStartGameOutbound:1499).
+     * ambos VarLong zigzag (BinaryStream.putEntityUniqueId post commit 98a0c7f de Nukkit-MOT).
+     * Tipos (SetEntityLinkPacket.java:10-12): TYPE_REMOVE=0, TYPE_RIDE=1, TYPE_PASSENGER=2. El
+     * link se difunde a TODOS los viewers, por lo que solo se aprende cuando el jinete del link
+     * es el jugador de esta sesion (to == playerEntityId, fijado por translateStartGameOutbound:1499).
      *
      * Solo TYPE_RIDE (asiento de control) se rastrea: el pasajero (asiento 2, TYPE_PASSENGER) no
      * controla el vehiculo y el nucleo lo rechazaria en EntityBoat.isControlling

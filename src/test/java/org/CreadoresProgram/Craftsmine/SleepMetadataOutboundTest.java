@@ -41,12 +41,12 @@ class SleepMetadataOutboundTest {
     private static final int[] P015 = {81, 82, 84};
 
     private static byte[] buildV113SleepSetEntityData(long eid, boolean sleeping, boolean withBedPos) {
-        // SetEntityDataPacket v113 real: pid 0x27 + UVarInt(eid) (putEntityUniqueId ->
-        // putUnsignedVarInt, SetEntityDataPacket.java:38-39) + metadata estilo Binary.writeMetadata.
-        // Dump tipo AddPlayer de jugador dormido: DATA_FLAGS + DATA_PLAYER_FLAGS + cama + lead.
+        // SetEntityDataPacket v113 real: pid 0x27 + eid con putEntityRuntimeId ->
+        // putUnsignedVarLong (post commit 98a0c7f, SetEntityDataPacket.java:38) + metadata estilo
+        // Binary.writeMetadata. Dump tipo AddPlayer de jugador dormido: DATA_FLAGS + DATA_PLAYER_FLAGS + cama + lead.
         LegacyStream w = LegacyStream.writer(48);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         w.writeUnsignedVarInt(withBedPos ? 4 : 1);
         if (withBedPos) {
             w.writeUnsignedVarInt(0);  // DATA_FLAGS (Entity.java:90)
@@ -73,7 +73,7 @@ class SleepMetadataOutboundTest {
     private static byte[] buildV113SleepFlagDelta(long eid) {
         LegacyStream w = LegacyStream.writer(16);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         w.writeUnsignedVarInt(1);  // delta: solo la key cambiada (Entity.java:3515-3523)
         w.writeUnsignedVarInt(26);
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
@@ -85,7 +85,7 @@ class SleepMetadataOutboundTest {
     private static byte[] buildV113BedPosDelta(long eid) {
         LegacyStream w = LegacyStream.writer(24);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
-        w.writeUnsignedVarInt((int) eid);
+        w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         w.writeUnsignedVarInt(1);
         w.writeUnsignedVarInt(28);
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
@@ -106,7 +106,7 @@ class SleepMetadataOutboundTest {
         // (LONG << 5) | 23 = 0xF7 + LLong, terminador 0x7F.
         cn.nukkit.utils.BinaryStream v113 = new cn.nukkit.utils.BinaryStream();
         v113.putByte((byte) (ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF));
-        v113.putUnsignedVarInt(7L);   // eid de un tercer jugador
+        v113.putUnsignedVarInt(7L);   // eid de un tercer jugador (byte identico a putUnsignedVarLong para 7 < 128)
         v113.putUnsignedVarInt(3);
         v113.putUnsignedVarInt(26);   // DATA_PLAYER_FLAGS
         v113.putUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);

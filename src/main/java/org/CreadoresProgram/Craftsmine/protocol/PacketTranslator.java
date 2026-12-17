@@ -380,19 +380,6 @@ public final class PacketTranslator {
         return OutboundResult.forward(result);
     }
 
-    /**
-     * En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
-     * (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer (0x96) y
-     * AddEntity (0x98) usan el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x
-     * solo reconoce el wireEid recibido en StartGamePacket.
-     */
-    public static long toLegacy014EntityId(LegacyProtocol dst, long eid, LegacySessionState state) {
-        if (dst != null && dst.isBefore80() && state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId()) {
-            return (eid >>> 1) ^ -(eid & 1L);
-        }
-        return eid;
-    }
-
     private static EntitySpawnInfo resolveEntitySpawnInfo(byte[] v113Payload, LegacySessionState state, boolean runtimeId) {
         if (state == null || v113Payload == null || v113Payload.length == 0) {
             return null;
@@ -544,9 +531,11 @@ public final class PacketTranslator {
         }
         long eid = readLongBE(payload, 0);
         if (state != null && state.getPlayerEntityId() > 0) {
+            // Post commit 98a0c7f de Nukkit-MOT el StartGame v113 escribe el uniqueId como VarLong
+            // zigzag y translateStartGameOutbound envia al cliente 0.14.x el eid crudo (sin unzigzag):
+            // el eco del cliente ES el playerId real; 0/negativos/oversized son basura de cliente.
             long playerId = state.getPlayerEntityId();
-            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
-            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+            if (eid == playerId || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
                 eid = playerId;
             }
         } else if (eid < 0L || eid > 0xFFFFFFFFL) {
@@ -691,9 +680,10 @@ public final class PacketTranslator {
         }
         long eid = readLongBE(payload, 0);
         if (state != null && state.getPlayerEntityId() > 0) {
+            // Post commit 98a0c7f: el cliente 0.14.x ecoa el eid crudo recibido en StartGamePacket
+            // (sin unzigzag); 0/negativos/oversized se normalizan al playerId de la sesion.
             long playerId = state.getPlayerEntityId();
-            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
-            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+            if (eid == playerId || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
                 eid = playerId;
             }
         } else if (eid < 0L || eid > 0xFFFFFFFFL) {
@@ -783,10 +773,13 @@ public final class PacketTranslator {
         int face = in.readVarInt();
 
         if (dst.isBefore80()) {
-            long wireEid = toLegacy014EntityId(dst, eid, state);
+            // El eid fluye crudo: post commit 98a0c7f de Nukkit-MOT el StartGame v113 escribe
+            // el uniqueId como VarLong zigzag y translateStartGameOutbound envia el valor real
+            // al cliente 0.14.x, asi que el resto de paquetes del propio jugador debe usar ese
+            // mismo eid (readEntityRuntimeId ya lo decodifica exacto).
             int wireAction = action == 14 ? 13 : action;
             byte[] out = new byte[28];
-            writeLongBE(out, 0, wireEid);
+            writeLongBE(out, 0, eid);
             writeIntBE(out, 8, wireAction);
             writeIntBE(out, 12, bp[0]);
             writeIntBE(out, 16, bp[1]);
@@ -824,9 +817,10 @@ public final class PacketTranslator {
 
     private static long normalize014InboundEid(long eid, LegacySessionState state) {
         if (state != null && state.getPlayerEntityId() > 0) {
+            // Post commit 98a0c7f: el eco del cliente 0.14.x es el eid crudo de StartGamePacket
+            // (el wire ya no lleva el unzigzag del workaround pre-commit).
             long playerId = state.getPlayerEntityId();
-            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
-            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+            if (eid == playerId || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
                 return playerId;
             }
             return eid;
@@ -1089,9 +1083,9 @@ public final class PacketTranslator {
         }
         long eid = readLongBE(payload, 0);
         if (state != null && state.getPlayerEntityId() > 0) {
+            // Post commit 98a0c7f: el cliente 0.14.x ecoa su eid crudo de StartGamePacket.
             long playerId = state.getPlayerEntityId();
-            long localWireEid = (playerId >>> 1) ^ -(playerId & 1L);
-            if (eid == localWireEid || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
+            if (eid == playerId || eid == 0L || eid < 0L || eid > 0xFFFFFFFFL) {
                 eid = playerId;
             }
         } else if (eid < 0L || eid > 0xFFFFFFFFL) {
@@ -1774,18 +1768,16 @@ public final class PacketTranslator {
             return OutboundResult.drop(false);
         }
         LegacyStream in = LegacyStream.reader(payload);
-        // Nukkit-MOT v113 (protocol < 137) escribe TODOS los entity ids como UnsignedVarInt
-        // (override DataPacket.putEntityUniqueId/putEntityRuntimeId -> putUnsignedVarInt), no como
-        // VarLong zigzag. La lectura debe seguir la misma convencion que usan los Add* hacia cada
-        // familia para que el cliente vea el MISMO id en el spawn y en el remove:
-        // - dst < 90: los Add* exponen el VALOR real del id (longBE del runtimeId leido como
-        //   unsigned); leer el uniqueId como VarLong zigzag corrompe el valor (p.ej. eid 77 -> -39)
-        //   y la entidad jamas desaparece en clientes 0.15.x (80-84).
-        // - dst >= 90: los Add* preservan los bytes originales del campo uniqueId mediante la
-        //   involucion del zigzag (varlong(zigzagdec(x)) == x); hay que preservar esos mismos bytes.
-        long eid = dst.isBefore90()
-                ? in.readUnsignedVarLong()
-                : in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
+        // Nukkit-MOT v113 escribe el uniqueId del RemoveEntityPacket con putEntityUniqueId ->
+        // putVarLong zigzag (commit 98a0c7f: elimino el override DataPacket.putEntityUniqueId ->
+        // putUnsignedVarInt de protocol < v1_2_0). La lectura zigzag aplica a TODAS las familias
+        // para que el cliente vea el MISMO id en el spawn y en el remove:
+        // - dst < 90: los Add* exponen el VALOR real del id (longBE); el remove debe exponer ese
+        //   mismo valor (leerlo como UnsignedVarLong devolveria el doble del eid real, p.ej.
+        //   77 -> 154, y la entidad jamas desapareceria en clientes 0.14.x/0.15.x).
+        // - dst >= 90: los Add* preservan los bytes zigzag originales (involucion
+        //   varlong(zigzagdec(x)) == x); el remove debe preservar esos mismos bytes.
+        long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
         UUID playerUuid = null;
         if (state != null) {
             state.removeEntity(eid);
@@ -1915,11 +1907,10 @@ public final class PacketTranslator {
         }
 
         if (dst.isBefore80()) {
-            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
-            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT). Para el jugador local, MovePlayerPacket (0x9d)
-            // debe usar ese mismo eid y MODE_RESET (1) al corregir/teletransportar posicion.
+            // El eid viaja crudo: post commit 98a0c7f de Nukkit-MOT, StartGamePacket entrega al
+            // cliente 0.14.x el eid real del jugador (sin unzigzag), y MovePlayerPacket (0x9d) debe
+            // usar ese mismo eid con MODE_RESET (1) al corregir/teletransportar posicion.
             boolean isLocalPlayer = state != null && state.getPlayerEntityId() > 0 && eid == state.getPlayerEntityId();
-            long wireEid = toLegacy014EntityId(dst, eid, state);
             int wireMode = switch (mode) {
                 case 0 -> isLocalPlayer ? 1 : 0;
                 case 1, 2 -> 1; // MODE_RESET (1) / v113 MODE_TELEPORT (2) -> 0.14 MODE_RESET (1)
@@ -1927,7 +1918,7 @@ public final class PacketTranslator {
                 default -> 0;
             };
             byte[] out = new byte[34];
-            writeLongBE(out, 0, wireEid);
+            writeLongBE(out, 0, eid);
             writeFloatBE(out, 8, pos[0]);
             writeFloatBE(out, 12, pos[1]);
             writeFloatBE(out, 16, pos[2]);
@@ -2189,23 +2180,20 @@ public final class PacketTranslator {
             if (eventId < 1 || eventId > 3) {
                 return OutboundResult.drop(false);
             }
-            // En 0.14.x (41-70), StartGamePacket (0x95) envia entityUniqueId leido con readVarLong()
-            // (zigzag sobre el UnsignedVarInt de Nukkit-MOT), mientras que AddPlayer/AddEntity usan
-            // el runtimeId sin zigzag. Para el jugador local, el cliente 0.14.x solo reconoce el eid
-            // recibido en StartGamePacket.
-            long wireEid = toLegacy014EntityId(dst, eid, state);
+            // El eid fluye crudo: post commit 98a0c7f, StartGamePacket ya entrega el eid real
+            // (zigzag solo en el wire v113) y el cliente 0.14.x reconoce ese mismo valor.
             int wireAmplifier = Math.max(0, Math.min(255, amplifier));
             int wireDuration = eventId == 3 ? 0 : (duration < 0 ? Integer.MAX_VALUE : duration);
             byte[] pkt = new byte[17];
             pkt[0] = (byte) (legacyId & 0xFF);
-            pkt[1] = (byte) (wireEid >>> 56);
-            pkt[2] = (byte) (wireEid >>> 48);
-            pkt[3] = (byte) (wireEid >>> 40);
-            pkt[4] = (byte) (wireEid >>> 32);
-            pkt[5] = (byte) (wireEid >>> 24);
-            pkt[6] = (byte) (wireEid >>> 16);
-            pkt[7] = (byte) (wireEid >>> 8);
-            pkt[8] = (byte) wireEid;
+            pkt[1] = (byte) (eid >>> 56);
+            pkt[2] = (byte) (eid >>> 48);
+            pkt[3] = (byte) (eid >>> 40);
+            pkt[4] = (byte) (eid >>> 32);
+            pkt[5] = (byte) (eid >>> 24);
+            pkt[6] = (byte) (eid >>> 16);
+            pkt[7] = (byte) (eid >>> 8);
+            pkt[8] = (byte) eid;
             pkt[9] = (byte) eventId;
             pkt[10] = (byte) effectId;
             pkt[11] = (byte) wireAmplifier;
@@ -2237,16 +2225,15 @@ public final class PacketTranslator {
 
     private static byte[] translateUpdateAttributesOutbound(byte[] payload, LegacyProtocol dst) {
         LegacyStream in = LegacyStream.reader(payload);
-        // Nukkit-MOT v113 escribe entityId de UpdateAttributesPacket con putEntityUniqueId,
-        // que en DataPacket.java:157-163 (< v1_2_0) invoca putUnsignedVarInt(eid) SIN zigzag.
-        // Leerlo con readEntityUniqueId(PROTOCOL_113) (VarLong zigzag) corrompia todo eid >= 1
-        // (p.ej. jugador #1 = 0x01 -> -1L -> 0xFFFFFFFFFFFFFFFF en 80-84 y 18446744073709551615
-        // en 90-112; jugador #2 = 0x02 -> 1L), rompiendo la sincronizacion de vida y hambre.
-        // En 0.14.x (41-70, dst.isBefore80()) se conserva la lectura previa para mantener paridad
-        // con translateStartGameOutbound en esa familia ya estabilizada.
-        long eid = dst.isBefore80()
-                ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113)
-                : in.readUnsignedVarLong();
+        // Nukkit-MOT v113 escribe el entityId de UpdateAttributesPacket con putEntityRuntimeId ->
+        // putUnsignedVarLong (commit 98a0c7f: la rama protocol < v1_2_0 ya NO pasa por el override
+        // putUnsignedVarInt de DataPacket, eliminado; ver el test de regresion
+        // testLegacy113RuntimeEntityIdsUseUnsignedVarLong de Nukkit-MOT). La lectura es
+        // UnsignedVarLong para TODAS las familias destino: el valor real fluye igual que el de
+        // StartGamePacket/AddPlayer en cada familia (0.14.x: longBE crudo; 0.15.x: longBE;
+        // 90+: UnsignedVarLong), sin la lectura zigzag condicional del workaround pre-commit que
+        // hoy desincronizaria la vida/hambre del jugador 0.14.x respecto a su eid de StartGame.
+        long eid = in.readUnsignedVarLong();
         int count = in.readUnsignedVarInt();
 
         record AttrValue(float min, float max, float current, float defVal, String name) {
@@ -2299,12 +2286,12 @@ public final class PacketTranslator {
         int windowId = in.remaining() > 0 ? in.readByte() : 0;
 
         if (dst.isBefore80()) {
-            long wireEid = toLegacy014EntityId(dst, eid, state);
+            // El eid fluye crudo y coincide con el eid real de StartGamePacket en 0.14.x.
             // Familia 0.14 (41-70): forzar map_uuid a StringTag de la era ANTES de dimensionar
             // (legacy014SlotSize/writeLegacy014SlotTo calculan ambos desde slot.nbt()).
             item = forceEraMapUuidString(item);
             byte[] out = new byte[8 + legacy014SlotSize(item) + 2];
-            writeLongBE(out, 0, wireEid);
+            writeLongBE(out, 0, eid);
             int p = writeLegacy014SlotTo(out, 8, item);
             out[p++] = (byte) (invSlot & 0xFF);
             out[p] = (byte) (hotbarSlot & 0xFF);
@@ -2326,7 +2313,7 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         if (dst.isBefore80()) {
-            long wireEid = toLegacy014EntityId(dst, eid, state);
+            // El eid fluye crudo y coincide con el eid real de StartGamePacket en 0.14.x.
             LegacyStream.LegacySlot s0 = in.remaining() > 0
                     ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
                     : LegacyStream.LegacySlot.AIR;
@@ -2351,7 +2338,7 @@ public final class PacketTranslator {
                     + legacy014SlotSize(s2)
                     + legacy014SlotSize(s3);
             byte[] out = new byte[totalLen];
-            writeLongBE(out, 0, wireEid);
+            writeLongBE(out, 0, eid);
             int p = 8;
             p = writeLegacy014SlotTo(out, p, s0);
             p = writeLegacy014SlotTo(out, p, s1);
@@ -2433,19 +2420,16 @@ public final class PacketTranslator {
 
     private static byte[] translateSetEntityDataOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
-        // Nukkit-MOT v113 escribe el eid de SetEntityData con putEntityUniqueId -> putUnsignedVarInt
-        // (DataPacket.java:151-158, protocol < v1_2_0=137; SetEntityDataPacket.java:38-39), sin zigzag.
-        // readEntityUniqueId(PROTOCOL_113) usa VarLong zigzag y corrompe el valor para eids >= 64:
-        // el cliente 0.15.x recibia SetEntityData con un eid inexistente (p.ej. 100 -> -50) y descartaba
-        // el paquete, de modo que el Shift/sneak (DATA_FLAG_SNEAKING bit 1, ActorMetadataList PROTOCOL_81)
-        // nunca se visualizaba. Mismo patron ya aplicado en translateRemoveEntityOutbound: el AddPlayer/AddEntity
-        // de cada familia expone el VALOR real del id (unsigned), y el eid debe matchear el del spawn para que
-        // el cliente aplique la metadata a la entidad correcta.
+        // Nukkit-MOT v113 escribe el eid de SetEntityData con putEntityRuntimeId ->
+        // putUnsignedVarLong (commit 98a0c7f, rama protocol < v1_2_0 de SetEntityDataPacket.java:38):
+        // la lectura readUnsignedVarLong es exacta para el wire actual, sin workaround de bytes.
+        // El eid fluye crudo a cada familia y matchea el del spawn (AddPlayer/AddEntity), y en
+        // 0.14.x coincide con el eid real recibido en StartGamePacket, para que el cliente aplique
+        // la metadata (sneak, onfire, variantes) a la entidad correcta.
         long eid = in.readUnsignedVarLong();
         EntitySpawnInfo spawnInfo = state != null ? state.getEntity(eid) : null;
-        long wireEid = toLegacy014EntityId(dst, eid, state);
         LegacyStream out = LegacyStream.writer(64);
-        out.writeEntityRuntimeId(dst, wireEid);
+        out.writeEntityRuntimeId(dst, eid);
         out.writeBytes(LegacyContentMapper.translateMetadataOutbound(in, dst, spawnInfo));
         return out.toByteArray();
     }
@@ -2454,16 +2438,15 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         float[] motion = in.readVector3(LegacyProtocol.PROTOCOL_113);
-        long wireEid = toLegacy014EntityId(dst, eid, state);
         LegacyStream out = LegacyStream.writer(24);
         if (dst.isBefore80()) {
             // 0.14.x (41-70): SetEntityMotionPacket (0xAE) reads a 4-byte BE int entry count before
             // [longBE eid, floatBE mx, my, mz] (Multiversion-014 legacy/p70/SetEntityMotionPacket.php:48-57,
-            // matching MoveEntityPacket 0x9C). Without this count, local wireEid = -1L exposed 0xFFFFFFFF
-            // (~4.29B entries) as the count and crashed the client on knockback damage.
+            // matching MoveEntityPacket 0x9C). Without this count, the eid longBE bytes leaked into
+            // the count field (~4.29B entries) and crashed the client on knockback damage.
             out.writeIntBE(1);
         }
-        out.writeEntityRuntimeId(dst, wireEid);
+        out.writeEntityRuntimeId(dst, eid);
         out.writeVector3(dst, motion[0], motion[1], motion[2]);
         return out.toByteArray();
     }
@@ -2525,10 +2508,10 @@ public final class PacketTranslator {
         int action = in.readVarInt();
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
         if (dst.isBefore80()) {
-            long wireEid = toLegacy014EntityId(dst, eid, state);
+            // El eid fluye crudo y coincide con el eid real de StartGamePacket en 0.14.x.
             byte[] out = new byte[9];
             out[0] = (byte) (action & 0xFF);
-            writeLongBE(out, 1, wireEid);
+            writeLongBE(out, 1, eid);
             return out;
         }
         LegacyStream out = LegacyStream.writer(16);
@@ -2582,11 +2565,13 @@ public final class PacketTranslator {
         int windowId = in.readByte();
         int type = in.readByte();
         int[] bp = in.readBlockPosition(LegacyProtocol.PROTOCOL_113);
-        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): para protocolo < v1_2_0
-        // (todo v113) el entityId viaja como UnsignedVarInt de 32 bits, no como VarLong zigzag:
-        // -1 se serializa como ff ff ff ff 0f. Leerlo como VarLong zigzag produce -2147483648
-        // y el longBE final del ContainerOpen 0.14 crashea el cliente al interpretar el eid.
-        long eid = in.remaining() > 0 ? readV113EntityUniqueId(in) : -1L;
+        // Nukkit-MOT v113 escribe el entityId del ContainerOpenPacket con putEntityUniqueId ->
+        // putVarLong zigzag (commit 98a0c7f elimino el override UnsignedVarInt de DataPacket):
+        // -1 se serializa como 0x01 (zigzag exacto de -1), igual que el wire real del test de
+        // regresion LEGACY_113 de Nukkit-MOT (testContainerOpenPacketLegacy113UsesSignedVarLongEntityId,
+        // "0B0014400F01"). readEntityUniqueId decodifica el -1 exacto; leerlo como UnsignedVarInt
+        // devolveria +1 y llevaria al cliente por la ruta fetchEntity() de un contenedor inexistente.
+        long eid = in.remaining() > 0 ? in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113) : -1L;
 
         // 0.14.x (41-70): el cliente solo conoce los tipos de ventana 0..8 del InventoryType de
         // Nukkit-Retro (CHEST=0, CRAFTING=1, FURNACE=2, ENCHANT=3, BREWING=4, ANVIL=5, DISPENSER=6,
@@ -2621,19 +2606,6 @@ public final class PacketTranslator {
             out.writeEntityUniqueId(dst, eid);
         }
         return OutboundResult.forward(out.toByteArray());
-    }
-
-    /**
-     * Lee un entityUniqueId del formato v113 canonico de Nukkit-MOT. A diferencia del VarLong
-     * zigzag moderno, para protocolos < v1_2_0 Nukkit-MOT lo serializa como UnsignedVarInt de
-     * 32 bits (DataPacket.putEntityUniqueId, DataPacket.java:157-163: putUnsignedVarInt(eid)),
-     * asi que -1 viaja como ff ff ff ff 0f. El valor se re-extiende a 64 bits con signo para
-     * conservar el -1 de "sin entidad" (putUnsignedVarInt trunca el long a int).
-     */
-    private static long readV113EntityUniqueId(LegacyStream in) {
-        // readUnsignedVarInt devuelve int: enmascarar a 32 bits sin signo antes de re-extender
-        long raw = in.readUnsignedVarInt() & 0xFFFFFFFFL;
-        return (raw & 0x80000000L) != 0 ? raw - 0x100000000L : raw;
     }
 
     /**
@@ -2791,10 +2763,12 @@ public final class PacketTranslator {
         if ((dst.isBefore110() && windowId == 119) || windowId == 124 || windowId >= 122) {
             return OutboundResult.drop(false);
         }
-        // Nukkit-MOT DataPacket.getEntityUniqueId (DataPacket.java:149-154): en v113 (< v1_2_0)
-        // el eid viaja como UnsignedVarInt de 32 bits (ff ff ff ff 0f para -1), no como VarLong zigzag:
-        // leerlo con readV113EntityUniqueId conserva el -1 y evita escribir -2147483648 en 110..112.
-        long eid = readV113EntityUniqueId(in);
+        // Nukkit-MOT v113 (ContainerSetContentPacket_v113.encode) escribe el eid con
+        // putEntityUniqueId -> putVarLong zigzag tras el commit 98a0c7f: el hex de regresion
+        // LEGACY_113_CONTAINER_SET_CONTENT_HEX paso de "000B0000" a "00160000" (eid 11 -> 0x16
+        // zigzag). readEntityUniqueId decodifica el valor real, que re-expone el wire 110..112 y
+        // mantiene el offset exacto de count/slots/hotbar en todas las familias.
+        long eid = in.readEntityUniqueId(LegacyProtocol.PROTOCOL_113);
         int count = in.readUnsignedVarInt();
         boolean isCreative = (windowId == SPECIAL_CREATIVE_WINDOW);
 
