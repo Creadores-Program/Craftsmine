@@ -356,11 +356,8 @@ public final class LegacyContentMapper {
 
         if (dst.isBefore110()) {
             // Camas de colores 355:1..15 se introdujeron en 1.1.0 (antes solo 355:0)
-            if (id == 355 && meta != 0) {
-                if(creativeMode){
-                    return null;
-                }
-                meta = 0;
+            if (id == 355 && meta != 0 && creativeMode) {
+                return null;
             }
             // Explorer Map (395:2) se introdujo en 1.1.0
             if (id == 395 && meta != 0) {
