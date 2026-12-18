@@ -840,12 +840,24 @@ public final class LegacyContentMapper {
             // DATA_FLAGS (key 0, long en v113 -> byte en 0.15.x con solo bits 0..5 + extrae flags booleanos)
             if (key == 0 && type == DATA_TYPE_LONG) {
                 long flags = in.readVarLong();
-                // Silla (DATA_FLAG_SADDLED bit 8, Nukkit-MOT Entity.java:280) y cofre (DATA_FLAG_CHESTED
-                // bit 36, Entity.java:309) NO caben en el byte de 6 bits de la key 0 de 0.15.x: se
-                // capturan aqui y se reinyectan como key 16 en el bloque de sintesis de 0.15.x.
+                // Silla y cofre NO caben en el byte de 6 bits de la key 0 de 0.15.x: se capturan
+                // aqui y se reinyectan como key 16 en el bloque de sintesis de 0.15.x.
+                //
+                // ATENCION al bit real en el WIRE v113: Nukkit-MOT NO envia el long interno tal cual,
+                // sino el layout remapeado por version (Entity.setDataFlag / EntityMetadata
+                // .convertFlagsToDataVersions / Binary.writeMetadata -> dataVersions[0] para
+                // protocolos < v1_2_13=223, es decir TODAS las sesiones v113):
+                //   SADDLED interno 8 -> wire 8 (sin remapeo: por eso la silla SI funcionaba), pero
+                //   CHESTED interno 36 (Entity.java:309) -> wire 34 (id291=36; id223=35 por >30;
+                //   id137=34 por 23<=id223<43). El listado clasico coincide: Nukkit original
+                //   Entity.java:169 DATA_FLAG_CHESTED = 34. Leer el bit 36 del wire (constante
+                //   interna) era el bug: nunca llega seteado => el cofre jamas se sintetizaba.
+                // 1L<<36 se mantiene como fallback de Binary.writeMetadata (si dataVersions es
+                // invalido escribe el long crudo interno); en un wire remapeado el bit 36 seria
+                // SHOWBASE (interno 38, exclusivo de guardianes), jamas seteado en cerdo/equinos.
                 sawV113Flags = true;
                 v113Saddled = (flags & (1L << 8)) != 0;
-                v113Chested = (flags & (1L << 36)) != 0;
+                v113Chested = (flags & (1L << 34)) != 0 || (flags & (1L << 36)) != 0;
                 // 0.14.x escribe flags & 0xff (incluye INLOVE bit 7, Binary.java:149);
                 // 0.15.x mantiene el historico de 6 bits.
                 long safeLow = pre80 ? (flags & 0xFFL) : (flags & 0x3FL);
@@ -1064,10 +1076,13 @@ public final class LegacyContentMapper {
             //   (BYTE<<5)|16 = 0x10 + byte (igual que putLegacyMetadataInt/Byte de Nukkit-Retro,
             //   Binary.java:216-229, LInt/byte para 0.14/0.15). HorseFlags: SADDLED=0x04,
             //   CHESTED=0x08 (setSaddled 0x00bc03a4 "orr #4", setChestedHorse 0x00bc0338 "orr #8").
-            // El v113 solo define DATA_FLAG_SADDLED (bit 8) y DATA_FLAG_CHESTED (bit 36) para estos
-            // mobs (EntityPig.java:193, EntityHorseBase.java:184, EntityDonkey.java:120 de
-            // Nukkit-MOT), que la mascara & 0x3F de la key 0 de 0.15 descartaba por completo:
+            // El v113 solo define DATA_FLAG_SADDLED y DATA_FLAG_CHESTED para estos mobs
+            // (EntityPig.java:193, EntityHorseBase.java:184, EntityDonkey.java:120 de
+            // Nukkit-MOT) y la mascara & 0x3F de la key 0 de 0.15 los descartaba por completo:
             // de ahi que la silla de caballo/burro/mula y el cofre de carga nunca se renderizaran.
+            // El cofre ademas requiere leer el bit REMAPEADO del wire v113 (34, ver comentario
+            // de captura arriba): con el bit interno 36 el cofre nunca llegaba al cliente
+            // aunque la silla (bit 8, sin remapeo) si.
             // Solo cuando el dump trae la key 0 (AddEntity completo o delta de setDataFlag) se
             // sintetiza la key 16; en deltas de otras keys el cliente conserva su valor previo.
             // Entidades: Horse 23, Donkey 24, Mule 25, SkeletonHorse 26, ZombieHorse 27 (todas son

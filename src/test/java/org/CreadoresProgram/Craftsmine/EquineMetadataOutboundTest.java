@@ -36,10 +36,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * - SynchedEntityData::unpack (0x00c215f4): entrada = (type << 5) | key, terminador 0x7F,
  *   INT como LInt (igual que Nukkit-Retro putLegacyMetadataInt, Binary.java:226-229).
  *
- * El v113 (Nukkit-MOT) transmite la silla como DATA_FLAG_SADDLED (bit 8 de DATA_FLAGS,
- * Entity.java:280; EntityPig.java:193, EntityHorseBase.java:184) y el cofre como
- * DATA_FLAG_CHESTED (bit 36, Entity.java:309; EntityDonkey.java:120). La mascara
- * & 0x3F de la key 0 de 0.15 los descartaba por completo => jamas se renderizaban.
+ * El v113 (Nukkit-MOT) transmite la silla como DATA_FLAG_SADDLED y el cofre como
+ * DATA_FLAG_CHESTED (EntityPig.java:193, EntityHorseBase.java:184, EntityDonkey.java:120),
+ * PERO en el wire v113 el long de DATA_FLAGS no es el valor interno: Nukkit-MOT remapea
+ * los bits por version (Entity.setDataFlag / EntityMetadata.convertFlagsToDataVersions /
+ * Binary.writeMetadata -> dataVersions[0] para protocolos < v1_2_13=223, toda sesion v113).
+ * SADDLED interno 8 -> wire 8 (sin remapeo); CHESTED interno 36 (Entity.java:309) -> wire 34
+ * (id291=36; id223=35 por >30; id137=34 por 23<=id223<43). El listado clasico coincide
+ * (Nukkit original Entity.java:169 DATA_FLAG_CHESTED = 34). Leer el bit interno 36 en el
+ * wire era el bug del cofre: nunca llega seteado (la silla si, porque su bit no se mueve).
+ * La mascara & 0x3F de la key 0 de 0.15 ademas descartaba ambos => jamas se renderizaban.
  *
  * Cobertura:
  * - AddEntity completo 80-84: Horse/Donkey/Mule/SkeletonHorse/ZombieHorse -> key 16 INT
@@ -49,16 +55,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * - Delta SIN key 0 (efectos keys 8/9) NO inyecta key 16: el cliente conserva el valor previo.
  * - Llama (29) chested se degrada a Donkey (24) y hereda el bit de cofre 0x08.
  * - 41-70 (0.14): sin sintesis (no existen equinos ni cerdos ensillables).
- * - 90-112: sin cambios; DATA_FLAGS ya mapea SADDLED 8->8 y CHESTED 36->31 (<110) / 36->34 (110+)
- *   (ActorMetadataList PROTOCOL_90/PROTOCOL_110 de VeoZax y MySoft), y jamas se emite key 16.
+ * - 90-112: sin cambios ni sintesis de key 16; DATA_FLAGS se remapea por rangos de bits
+ *   (PROTOCOL_90: 0..18 iguales, 23..28 -> 19..24, 30..41 -> 25..36; PROTOCOL_110:
+ *   0..21 iguales, 23..28 -> 22..27, 30..43 -> 28..41, mas mount/linger) de modo que el
+ *   bit de cofre del wire v113 (34) fluye posicionalmente al bit correspondiente del
+ *   cliente 0.16/1.0 sin logica por-bit.
  */
 class EquineMetadataOutboundTest {
 
     private static final int[] P015 = {81, 82, 84};
     private static final int[] P014 = {41, 45, 46, 60, 70};
 
-    private static final long V113_SADDLED = 1L << 8;  // DATA_FLAG_SADDLED (Nukkit-MOT Entity.java:280)
-    private static final long V113_CHESTED = 1L << 36; // DATA_FLAG_CHESTED (Nukkit-MOT Entity.java:309)
+    private static final long V113_SADDLED = 1L << 8;  // DATA_FLAG_SADDLED (wire v113: bit 8 sin remapeo)
+    // CHESTED en el WIRE v113 = bit 34 (Nukkit-MOT remapea el interno 36 -> 34 para protocolos
+    // < v1_2_13: Entity.setDataFlag / EntityMetadata.convertFlagsToDataVersions / Binary
+    // .writeMetadata dataVersions[0]; coincide con Nukkit original Entity.java:169).
+    private static final long V113_CHESTED = 1L << 34;
+    // Fallback: long crudo interno si dataVersions es invalido (Binary.writeMetadata
+    // recurre a getData()); en un wire remapeado el bit 36 es SHOWBASE (interno 38,
+    // exclusivo de guardianes), jamas seteado en cerdo/equinos.
+    private static final long V113_CHESTED_RAW = 1L << 36;
 
     // =====================================================================
     // Builders v113
@@ -252,6 +268,38 @@ class EquineMetadataOutboundTest {
     }
 
     @Test
+    void chestWireBit34AloneSynthesizesChestWithoutSaddle() {
+        // Caso real: burro/mula SOLO con cofre (sin silla). El wire v113 lleva CHESTED en el
+        // bit 34 remapeado (Nukkit-MOT convertFlagsToDataVersions: interno 36 -> wire 34).
+        // Este era el fallo en vivo: leer el bit interno 36 nunca veia el cofre.
+        for (int proto : P015) {
+            LegacyProtocol dst = LegacyProtocol.resolve(proto);
+            for (int type : new int[]{24, 25}) {
+                Map<Integer, int[]> meta = translateAddEntity(type, V113_CHESTED, dst);
+                int[] key16 = meta.get(16);
+                assertNotNull(key16, "falta key 16 en tipo " + type + " proto " + proto);
+                assertEquals(LegacyContentMapper.DATA_TYPE_INT, key16[0]);
+                assertEquals(0x08, key16[1],
+                        "CHESTED solo = 0x08 (isChestedHorse 0x00bc026c = key 16 & 0x08) tipo "
+                                + type + " proto " + proto);
+            }
+        }
+    }
+
+    @Test
+    void chestRawInternalBit36FallbackStillSynthesizes() {
+        // Fallback de Binary.writeMetadata: si dataVersions es invalido escribe el long crudo
+        // interno (CHESTED bit 36). En equinos el bit 36 remapeado es SHOWBASE (interno 38,
+        // guardianes), por lo que aceptarlo no puede activar cofres falsos en la practica.
+        for (int proto : P015) {
+            Map<Integer, int[]> meta = translateAddEntity(24, V113_CHESTED_RAW, LegacyProtocol.resolve(proto));
+            int[] key16 = meta.get(16);
+            assertNotNull(key16, "falta key 16 proto " + proto);
+            assertEquals(0x08, key16[1], "bit 36 crudo (fallback) debe sintetizar el cofre proto " + proto);
+        }
+    }
+
+    @Test
     void skeletonAndZombieHorseAlsoCarryHorseFlagsKey16() {
         for (int proto : P015) {
             for (int type : new int[]{26, 27}) {
@@ -333,6 +381,27 @@ class EquineMetadataOutboundTest {
     }
 
     @Test
+    void chestOnlyDeltaWithWireBit34ResynthesizesKey16() {
+        // Flujo real de EntityDonkey.onInteract + setChested(true) en un burro SIN silla:
+        // setDataFlag(DATA_FLAGS, 36, true) -> el wire v113 lleva SOLO el bit 34 remapeado.
+        // El cliente 0.15 debe recibir key 16 INT = 0x08 (Horse::isChestedHorse = & 0x08).
+        for (int proto : P015) {
+            LegacyProtocol dst = LegacyProtocol.resolve(proto);
+            LegacySessionState state = new LegacySessionState(null, null, proto);
+            PacketTranslator.translateOutbound(buildV113AddEntity(24, 0L), dst, false, state);
+            PacketTranslator.OutboundResult delta = PacketTranslator.translateOutbound(
+                    buildV113SetEntityDataFlagsDelta(42L, V113_CHESTED), dst, false, state);
+            assertNotNull(delta.legacyPacket());
+            byte[] meta = new byte[delta.legacyPacket().length - 9];
+            System.arraycopy(delta.legacyPacket(), 9, meta, 0, meta.length);
+            int[] key16 = parseLegacyMetadata(meta).get(16);
+            assertNotNull(key16, "delta de cofre debe re-sintetizar key 16 proto " + proto);
+            assertEquals(LegacyContentMapper.DATA_TYPE_INT, key16[0]);
+            assertEquals(0x08, key16[1], "cofre via delta con bit de wire 34 proto " + proto);
+        }
+    }
+
+    @Test
     void deltaWithoutFlagsKeyNeverInjectsKey16() {
         for (int proto : P015) {
             LegacyProtocol dst = LegacyProtocol.resolve(proto);
@@ -400,22 +469,24 @@ class EquineMetadataOutboundTest {
 
     @Test
     void protocols90Through112KeepFlagsBitsAndNeverEmitKey16() {
-        // 0.16/1.0 (91): SADDLED bit 8 igual; CHESTED v113 36 -> 31 (ActorMetadataList PROTOCOL_90)
+        // 0.16/1.0 (91/100): SADDLED bit 8 igual; CHESTED wire v113 bit 34 fluye posicionalmente
+        // a 29 (PROTOCOL_90: fuente 30..41 -> 25..36). El bit 31 anterior provenia de leer el
+        // bit interno 36, que nunca viaja en el wire v113 remapeado.
         for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_91, LegacyProtocol.PROTOCOL_100}) {
             LegacyStream in = LegacyStream.reader(buildV113Metadata(V113_SADDLED | V113_CHESTED, -1));
             byte[] out = LegacyContentMapper.translateMetadataOutbound(in, dst, new EntitySpawnInfo(23, 23));
             long flags = parseModernFlags(out);
             assertTrue((flags & (1L << 8)) != 0, "SADDLED bit 8 en proto " + dst.getProtocol());
-            assertTrue((flags & (1L << 31)) != 0, "CHESTED -> bit 31 en proto " + dst.getProtocol());
+            assertTrue((flags & (1L << 29)) != 0, "CHESTED 34 -> bit 29 en proto " + dst.getProtocol());
             assertFalse(hasModernKey16(out), "90-112 no lleva key 16");
         }
-        // 1.1 temprano (110): CHESTED v113 36 -> 34 (ActorMetadataList PROTOCOL_110)
+        // 1.1 temprano (110): CHESTED wire v113 bit 34 -> 32 (PROTOCOL_110: fuente 30..43 -> 28..41)
         LegacyStream in = LegacyStream.reader(buildV113Metadata(V113_SADDLED | V113_CHESTED, -1));
         byte[] out = LegacyContentMapper.translateMetadataOutbound(in, LegacyProtocol.PROTOCOL_110,
                 new EntitySpawnInfo(23, 23));
         long flags = parseModernFlags(out);
         assertTrue((flags & (1L << 8)) != 0, "SADDLED bit 8 en 110");
-        assertTrue((flags & (1L << 34)) != 0, "CHESTED -> bit 34 en 110");
+        assertTrue((flags & (1L << 32)) != 0, "CHESTED 34 -> bit 32 en 110");
         assertFalse(hasModernKey16(out), "110 no lleva key 16");
     }
 
