@@ -41,7 +41,9 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.zip.DataFormatException;
 
@@ -927,6 +929,217 @@ class ProtocolBridgeTest {
     }
 
     @Test
+    void synthesizesTameableAnimalFlagsAndOwnerForWolfAndOcelotPre90() throws IOException {
+        // REA de libminecraftpe014.so / libminecraftpe015.so: AgableMob::DATA_FLAGS_ID = 14 =>
+        // key 0x0E BYTE (bit 0 baby, bit 1 sitting, bit 2 angry, bit 3 interested) y el ctor de
+        // TamableAnimal define key 0x11 (17) DataItemType 7 (Int64) con default -1
+        // (isTame = ownerId != -1). El wire v113 expone BABY bit 11 / SITTING bit 23 / ANGRY bit
+        // 24 / TAMED bit 27 del DATA_FLAGS (dataVersions[0]) y el dueño en DATA_OWNER_EID (key 5).
+
+        SessionProtocolRegistry registry = new SessionProtocolRegistry();
+        SessionProtocolRegistry.LegacySessionState state = registry.registerOrUpdate(
+                new DummyChannelId("tameable-test"), null, 70, "JugadorTest"
+        );
+
+        // 1) Lobo (14) domesticado + sentado + cachorro: AddEntity v113 con flags y dueño
+        LegacyStream wolfSpawn = LegacyStream.writer(96);
+        wolfSpawn.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        wolfSpawn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 500L);
+        wolfSpawn.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 500L);
+        wolfSpawn.writeUnsignedVarInt(14); // Wolf (tamable)
+        wolfSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 8f, 64f, 8f);
+        wolfSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        wolfSpawn.writeFloatLE(0f);
+        wolfSpawn.writeFloatLE(0f);
+        wolfSpawn.writeUnsignedVarInt(0); // attributes
+        wolfSpawn.writeUnsignedVarInt(2); // metadata: DATA_FLAGS + DATA_OWNER_EID
+        wolfSpawn.writeUnsignedVarInt(0);
+        wolfSpawn.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        // wire dataVersions[0]: BABY(11) | SITTING(23) | TAMED(27)
+        wolfSpawn.writeVarLong((1L << 11) | (1L << 23) | (1L << 27));
+        wolfSpawn.writeUnsignedVarInt(5);
+        wolfSpawn.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        wolfSpawn.writeVarLong(55L); // ownerId (EntityTameableMob.setOwner -> player.getId())
+
+        PacketTranslator.OutboundResult wolf84 = PacketTranslator.translateOutbound(
+                wolfSpawn.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(wolf84.suppress());
+        LegacyStream w84 = LegacyStream.reader(wolf84.legacyPacket());
+        assertEquals(PacketIdMapper.toLegacy(LegacyProtocol.PROTOCOL_84, ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF) & 0xFF,
+                w84.readByte() & 0xFF);
+        assertEquals(500L, w84.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84));
+        assertEquals(14, w84.readIntBE()); // Wolf no se reemplaza en 0.15
+        w84.readVector3(LegacyProtocol.PROTOCOL_84);
+        w84.readVector3(LegacyProtocol.PROTOCOL_84);
+        w84.readFloatBE();
+        w84.readFloatBE();
+        w84.readIntBE(); // modifiers
+        Map<Integer, long[]> meta84 = parseLegacyMetadata(w84);
+        // key 0x0E BYTE: baby (0x01) | sitting (0x02) = 0x03 (REA AgableMob flags)
+        assertEquals(0x03L, meta84.get(0x0E)[0]);
+        // key 0x11 LONG (Int64 dueño): ownerId 55 en LInt64
+        assertEquals(55L, meta84.get(0x11)[0]);
+        assertTrue(meta84.containsKey(0) && meta84.get(0)[0] == 0L); // safeLow sin bits bajos
+
+        // 2) El mismo lobo en 0.14.3 (70): mismas keys sintetizadas + defaults 0.14 (air/lead)
+        PacketTranslator.OutboundResult wolf70 = PacketTranslator.translateOutbound(
+                wolfSpawn.toByteArray(), LegacyProtocol.PROTOCOL_70, true);
+        assertFalse(wolf70.suppress());
+        LegacyStream w70 = LegacyStream.reader(wolf70.legacyPacket());
+        assertEquals(PacketIdMapper.toLegacy(LegacyProtocol.PROTOCOL_70, ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF) & 0xFF,
+                w70.readByte() & 0xFF);
+        assertEquals(500L, w70.readEntityRuntimeId(LegacyProtocol.PROTOCOL_70));
+        assertEquals(14, w70.readIntBE());
+        w70.readVector3(LegacyProtocol.PROTOCOL_70);
+        w70.readVector3(LegacyProtocol.PROTOCOL_70);
+        w70.readFloatBE();
+        w70.readFloatBE();
+        Map<Integer, long[]> meta70 = parseLegacyMetadata(w70);
+        assertEquals(0x03L, meta70.get(0x0E)[0]);
+        assertEquals(55L, meta70.get(0x11)[0]);
+        assertEquals(300L, meta70.get(1)[0]);   // default air 0.14
+        assertEquals(-1L, meta70.get(23)[0]);   // default leadHolder 0.14
+        assertEquals(0L, meta70.get(24)[0]);    // default lead 0.14
+        assertEquals(0, w70.readShortBE());     // links shortBE(0) tras el terminador
+
+        // 3) Deltas SetEntityData en 0.14 con estado de sesion: un lobo domesticado cuyo delta
+        //    solo trae la key 0 no reescribe la 0x11 (el cliente conserva el dueño del spawn),
+        //    y un lobo sin domesticar si escribe 0x11 = -1 (centinela sin dueño del ctor)
+        state.trackEntity(600L, 14, 14);
+        LegacyStream sitDelta = LegacyStream.writer(32);
+        sitDelta.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+        sitDelta.writeUnsignedVarLong(600L);
+        sitDelta.writeUnsignedVarInt(1);
+        sitDelta.writeUnsignedVarInt(0);
+        sitDelta.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        sitDelta.writeVarLong((1L << 23) | (1L << 27)); // SITTING | TAMED (toggle sentado)
+        PacketTranslator.OutboundResult delta70 = PacketTranslator.translateOutbound(
+                sitDelta.toByteArray(), LegacyProtocol.PROTOCOL_70, false, state);
+        assertFalse(delta70.suppress());
+        LegacyStream d70 = LegacyStream.reader(delta70.legacyPacket());
+        d70.readByte();
+        assertEquals(600L, d70.readLongBE());
+        Map<Integer, long[]> metaDelta = parseLegacyMetadata(d70);
+        assertEquals(0x02L, metaDelta.get(0x0E)[0]); // solo sitting (sin baby/angry)
+        assertFalse(metaDelta.containsKey(0x11));    // tamed sin key 5: conserva el dueño del spawn
+
+        LegacyStream looseDelta = LegacyStream.writer(32);
+        looseDelta.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
+        looseDelta.writeUnsignedVarLong(600L);
+        looseDelta.writeUnsignedVarInt(1);
+        looseDelta.writeUnsignedVarInt(0);
+        looseDelta.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        looseDelta.writeVarLong(1L << 23); // SITTING sin TAMED (lobo sin dueño)
+        PacketTranslator.OutboundResult loose70 = PacketTranslator.translateOutbound(
+                looseDelta.toByteArray(), LegacyProtocol.PROTOCOL_70, false, state);
+        assertFalse(loose70.suppress());
+        LegacyStream ld70 = LegacyStream.reader(loose70.legacyPacket());
+        ld70.readByte();
+        assertEquals(600L, ld70.readLongBE());
+        Map<Integer, long[]> metaLooseDelta = parseLegacyMetadata(ld70);
+        assertEquals(0x02L, metaLooseDelta.get(0x0E)[0]);
+        assertEquals(-1L, metaLooseDelta.get(0x11)[0]); // sin TAMED: owner = -1
+
+        // 4) Lobo sin domesticar (spawn con flags vacios): key 0x11 = -1 (0xFFFFFFFFFFFFFFFF,
+        //    centinela de "sin dueño" del ctor de TamableAnimal en 0.14/0.15)
+        LegacyStream wolfLoose = LegacyStream.writer(64);
+        wolfLoose.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        wolfLoose.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 601L);
+        wolfLoose.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 601L);
+        wolfLoose.writeUnsignedVarInt(14);
+        wolfLoose.writeVector3(LegacyProtocol.PROTOCOL_113, 8f, 64f, 8f);
+        wolfLoose.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        wolfLoose.writeFloatLE(0f);
+        wolfLoose.writeFloatLE(0f);
+        wolfLoose.writeUnsignedVarInt(0);
+        wolfLoose.writeUnsignedVarInt(1);
+        wolfLoose.writeUnsignedVarInt(0);
+        wolfLoose.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        wolfLoose.writeVarLong(0L); // sin flags
+        PacketTranslator.OutboundResult loose84 = PacketTranslator.translateOutbound(
+                wolfLoose.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(loose84.suppress());
+        LegacyStream l84 = LegacyStream.reader(loose84.legacyPacket());
+        l84.readByte();
+        l84.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84);
+        l84.readIntBE();
+        l84.readVector3(LegacyProtocol.PROTOCOL_84);
+        l84.readVector3(LegacyProtocol.PROTOCOL_84);
+        l84.readFloatBE();
+        l84.readFloatBE();
+        l84.readIntBE();
+        Map<Integer, long[]> metaLoose = parseLegacyMetadata(l84);
+        assertEquals(0L, metaLoose.get(0x0E)[0]);
+        assertEquals(-1L, metaLoose.get(0x11)[0]);
+
+        // 5) Ocelote (22) domesticado + sentado + ANGRY spureo: mismo camino, sin bit angry (solo lobo)
+        LegacyStream ocelotSpawn = LegacyStream.writer(96);
+        ocelotSpawn.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        ocelotSpawn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 700L);
+        ocelotSpawn.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 700L);
+        ocelotSpawn.writeUnsignedVarInt(22); // Ocelot (tamable, TamableAnimal en ambos binarios)
+        ocelotSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 12f, 64f, 12f);
+        ocelotSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        ocelotSpawn.writeFloatLE(0f);
+        ocelotSpawn.writeFloatLE(0f);
+        ocelotSpawn.writeUnsignedVarInt(0);
+        ocelotSpawn.writeUnsignedVarInt(2);
+        ocelotSpawn.writeUnsignedVarInt(0);
+        ocelotSpawn.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        ocelotSpawn.writeVarLong((1L << 23) | (1L << 24) | (1L << 27)); // SITTING | ANGRY | TAMED
+        ocelotSpawn.writeUnsignedVarInt(5);
+        ocelotSpawn.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        ocelotSpawn.writeVarLong(77L);
+        PacketTranslator.OutboundResult ocelot84 = PacketTranslator.translateOutbound(
+                ocelotSpawn.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(ocelot84.suppress());
+        LegacyStream o84 = LegacyStream.reader(ocelot84.legacyPacket());
+        o84.readByte();
+        o84.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84);
+        o84.readIntBE();
+        o84.readVector3(LegacyProtocol.PROTOCOL_84);
+        o84.readVector3(LegacyProtocol.PROTOCOL_84);
+        o84.readFloatBE();
+        o84.readFloatBE();
+        o84.readIntBE();
+        Map<Integer, long[]> metaOcelot = parseLegacyMetadata(o84);
+        assertEquals(0x02L, metaOcelot.get(0x0E)[0]); // sitting, sin angry (ocelotes no enfadados)
+        assertEquals(77L, metaOcelot.get(0x11)[0]);
+
+        // 6) Control negativo: PolarBear (28) se degrada a Wolf (14) pero NO es tameable en 1.1:
+        //    la sintesis de keys 0x0E/0x11 no debe aplicarse a entidades reemplazadas
+        LegacyStream bearSpawn = LegacyStream.writer(96);
+        bearSpawn.writeByte(ProtocolInfo_v113.ADD_ENTITY_PACKET & 0xFF);
+        bearSpawn.writeEntityUniqueId(LegacyProtocol.PROTOCOL_113, 800L);
+        bearSpawn.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 800L);
+        bearSpawn.writeUnsignedVarInt(28); // PolarBear
+        bearSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 64f, 0f);
+        bearSpawn.writeVector3(LegacyProtocol.PROTOCOL_113, 0f, 0f, 0f);
+        bearSpawn.writeFloatLE(0f);
+        bearSpawn.writeFloatLE(0f);
+        bearSpawn.writeUnsignedVarInt(0);
+        bearSpawn.writeUnsignedVarInt(1);
+        bearSpawn.writeUnsignedVarInt(0);
+        bearSpawn.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
+        bearSpawn.writeVarLong((1L << 23) | (1L << 27)); // SITTING | TAMED (no ocurre en 1.1 real)
+        PacketTranslator.OutboundResult bear84 = PacketTranslator.translateOutbound(
+                bearSpawn.toByteArray(), LegacyProtocol.PROTOCOL_84, true);
+        assertFalse(bear84.suppress());
+        LegacyStream b84 = LegacyStream.reader(bear84.legacyPacket());
+        b84.readByte();
+        b84.readEntityRuntimeId(LegacyProtocol.PROTOCOL_84);
+        assertEquals(14, b84.readIntBE()); // degradado a Wolf
+        b84.readVector3(LegacyProtocol.PROTOCOL_84);
+        b84.readVector3(LegacyProtocol.PROTOCOL_84);
+        b84.readFloatBE();
+        b84.readFloatBE();
+        b84.readIntBE();
+        Map<Integer, long[]> metaBear = parseLegacyMetadata(b84);
+        assertFalse(metaBear.containsKey(0x0E));
+        assertFalse(metaBear.containsKey(0x11));
+    }
+
+    @Test
     void convertsChunkBlocksAndTileEntitiesAndBlockEntityDataSafely() throws IOException {
         // Chunk subchunk v113 con bloque 218 (Shulker Box) -> debe bajar a Chest (54) en 0.15
         // y trailing tile entities: Sign (conservado como LittleEndianNBT) + ShulkerBox (filtrado)
@@ -1485,17 +1698,20 @@ class ProtocolBridgeTest {
         assertFalse(LegacyContentMapper.isItemExistentInV113(386, 0));
         assertFalse(LegacyContentMapper.isItemExistentInV113(325, 2));
 
-        // SetEntityData DATA_FLAG_HAS_COLLISION (bit 48) + bit shifts en 110 y 105
+        // SetEntityData DATA_FLAGS + remapeo de bits wire v113 -> 110 y 105
         // NOTA: el eid se serializa como Nukkit-MOT v113 real (putEntityRuntimeId ->
-        // putUnsignedVarLong para protocol < v1_2_0 post commit 98a0c7f).
+        // putUnsignedVarLong para protocol < v1_2_0 post commit 98a0c7f). El long de DATA_FLAGS
+        // del wire v113 es dataVersions[0] (EntityMetadata.convertFlagsToDataVersions: interno
+        // 22/23/24/25/28/30/48 -> wire 22/23/24/25/27/29/45), NO el layout interno.
         LegacyStream metaV113 = LegacyStream.writer(32);
         metaV113.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
         metaV113.writeUnsignedVarLong(1L);
         metaV113.writeUnsignedVarInt(1);
         metaV113.writeUnsignedVarInt(0); // key DATA_FLAGS
         metaV113.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
-        // bits: CAN_FLY(21) | WALKER(22) | TAMED(28) | LEASHED(30) | HAS_COLLISION(48)
-        long v113Flags = (1L << 21) | (1L << 22) | (1L << 28) | (1L << 30) | (1L << 48);
+        // bits del wire v113 real: CAN_FLY(21) | WALKER(22) | SITTING(23) | TAMED(27) |
+        // LEASHED(29) | HAS_COLLISION (interno 48 -> wire 45)
+        long v113Flags = (1L << 21) | (1L << 22) | (1L << 23) | (1L << 27) | (1L << 29) | (1L << 45);
         metaV113.writeVarLong(v113Flags);
 
         PacketTranslator.OutboundResult meta110 = PacketTranslator.translateOutbound(metaV113.toByteArray(), LegacyProtocol.PROTOCOL_110, false);
@@ -1505,7 +1721,9 @@ class ProtocolBridgeTest {
         assertEquals(1, mr110.readUnsignedVarInt());
         assertEquals(0, mr110.readUnsignedVarInt());
         assertEquals(LegacyContentMapper.DATA_TYPE_LONG, mr110.readUnsignedVarInt());
-        long expected110 = (1L << 21) | (1L << 27) | (1L << 28); // sin WALKER(22) ni HAS_COLLISION(48)
+        // PROTOCOL_110 (ActorMetadataList FLAGS): 0..27 identidad del wire 1.1 (CAN_FLY/WALKER/
+        // SITTING/TAMED) + LEASHED(29)->28; ORPHANED(28) y HAS_COLLISION(wire 45) fuera
+        long expected110 = (1L << 21) | (1L << 22) | (1L << 23) | (1L << 27) | (1L << 28);
         assertEquals(expected110, mr110.readVarLong());
 
         PacketTranslator.OutboundResult meta105 = PacketTranslator.translateOutbound(metaV113.toByteArray(), LegacyProtocol.PROTOCOL_105, false);
@@ -1515,7 +1733,9 @@ class ProtocolBridgeTest {
         mr105.readUnsignedVarInt();
         mr105.readUnsignedVarInt();
         mr105.readUnsignedVarInt();
-        long expected105 = (1L << 24) | (1L << 25); // TAMED(28)->24, LEASHED(30)->25
+        // PROTOCOL_90 (ActorMetadataList FLAGS): SITTING(23)->20, TAMED(27)->24, LEASHED(29)->25;
+        // CAN_FLY(21)/WALKER(22) (19..22 inexistentes en 0.16) y HAS_COLLISION(45) fuera
+        long expected105 = (1L << 20) | (1L << 24) | (1L << 25);
         assertEquals(expected105, mr105.readVarLong());
 
         // AdventureSettings 0.15.x outbound flags: base fija de era no_pvp|no_pvm|no_pve (0x0E) +
@@ -1971,6 +2191,35 @@ class ProtocolBridgeTest {
         assertNull(LegacyContentMapper.mapSlotOutbound(
                 new LegacyStream.LegacySlot(122, 0, 1, new byte[0], new String[0], new String[0]),
                 LegacyProtocol.PROTOCOL_84, true));
+    }
+
+    /**
+     * Recorre un dump de metadata legado (0.14/0.15: byte (type<<5)|key, valores little-endian,
+     * terminador 0x7F) y devuelve las entradas por key para inspeccionar la sintesis de flags
+     * de tameables (key 0x0E BYTE) y dueño (key 0x11 LInt64).
+     */
+    private static Map<Integer, long[]> parseLegacyMetadata(LegacyStream r) {
+        Map<Integer, long[]> entries = new LinkedHashMap<>();
+        while (!r.eof()) {
+            int h = r.readByte() & 0xFF;
+            if (h == 0x7F) {
+                break;
+            }
+            int type = (h >> 5) & 0x07;
+            int key = h & 0x1F;
+            switch (type) {
+                case LegacyContentMapper.DATA_TYPE_BYTE -> entries.put(key, new long[]{r.readByte() & 0xFF});
+                case LegacyContentMapper.DATA_TYPE_SHORT -> entries.put(key, new long[]{r.readShortLE() & 0xFFFF});
+                case LegacyContentMapper.DATA_TYPE_INT, LegacyContentMapper.DATA_TYPE_FLOAT ->
+                        entries.put(key, new long[]{r.readIntLE()});
+                case LegacyContentMapper.DATA_TYPE_STRING -> r.readBytes(r.readShortBE() & 0xFFFF);
+                case LegacyContentMapper.DATA_TYPE_POS ->
+                        entries.put(key, new long[]{r.readIntLE(), r.readIntLE(), r.readIntLE()});
+                case LegacyContentMapper.DATA_TYPE_LONG -> entries.put(key, new long[]{r.readLongLE()});
+                default -> r.readByte();
+            }
+        }
+        return entries;
     }
 
     private record DummyChannelId(String id) implements ChannelId {

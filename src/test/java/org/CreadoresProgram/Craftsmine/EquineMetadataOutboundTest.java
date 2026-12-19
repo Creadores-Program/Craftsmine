@@ -469,24 +469,25 @@ class EquineMetadataOutboundTest {
 
     @Test
     void protocols90Through112KeepFlagsBitsAndNeverEmitKey16() {
-        // 0.16/1.0 (91/100): SADDLED bit 8 igual; CHESTED wire v113 bit 34 fluye posicionalmente
-        // a 29 (PROTOCOL_90: fuente 30..41 -> 25..36). El bit 31 anterior provenia de leer el
-        // bit interno 36, que nunca viaja en el wire v113 remapeado.
+        // 0.16/1.0 (91/100): SADDLED bit 8 igual; CHESTED wire v113 bit 34 -> bit 31
+        // (ActorMetadataList FLAGS PROTOCOL_90: 30..41 -> 27..36, CHESTED=31). El input es el
+        // wire v113 real (dataVersions[0], bit 34 = CHESTED interno 36).
         for (LegacyProtocol dst : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_91, LegacyProtocol.PROTOCOL_100}) {
             LegacyStream in = LegacyStream.reader(buildV113Metadata(V113_SADDLED | V113_CHESTED, -1));
             byte[] out = LegacyContentMapper.translateMetadataOutbound(in, dst, new EntitySpawnInfo(23, 23));
             long flags = parseModernFlags(out);
             assertTrue((flags & (1L << 8)) != 0, "SADDLED bit 8 en proto " + dst.getProtocol());
-            assertTrue((flags & (1L << 29)) != 0, "CHESTED 34 -> bit 29 en proto " + dst.getProtocol());
+            assertTrue((flags & (1L << 31)) != 0, "CHESTED 34 -> bit 31 en proto " + dst.getProtocol());
             assertFalse(hasModernKey16(out), "90-112 no lleva key 16");
         }
-        // 1.1 temprano (110): CHESTED wire v113 bit 34 -> 32 (PROTOCOL_110: fuente 30..43 -> 28..41)
+        // 1.1 temprano (110): layout 1.1 identico al wire v113 (ActorMetadataList FLAGS
+        // PROTOCOL_110: CHESTED=34): identidad, bit 34 -> bit 34
         LegacyStream in = LegacyStream.reader(buildV113Metadata(V113_SADDLED | V113_CHESTED, -1));
         byte[] out = LegacyContentMapper.translateMetadataOutbound(in, LegacyProtocol.PROTOCOL_110,
                 new EntitySpawnInfo(23, 23));
         long flags = parseModernFlags(out);
         assertTrue((flags & (1L << 8)) != 0, "SADDLED bit 8 en 110");
-        assertTrue((flags & (1L << 32)) != 0, "CHESTED 34 -> bit 32 en 110");
+        assertTrue((flags & (1L << 34)) != 0, "CHESTED 34 -> bit 34 (identidad 1.1) en 110");
         assertFalse(hasModernKey16(out), "110 no lleva key 16");
     }
 

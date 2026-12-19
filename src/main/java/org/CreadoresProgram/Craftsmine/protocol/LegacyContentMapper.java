@@ -832,6 +832,15 @@ public final class LegacyContentMapper {
         boolean sawV113Flags = false;
         boolean v113Saddled = false;
         boolean v113Chested = false;
+        // Estado de tameables (Wolf 14 / Ocelot 22) extraido del DATA_FLAGS v113 (wire dataVersions[0])
+        // y de DATA_OWNER_EID (key 5): ver sintesis de las keys 0x0E/0x11 tras el bucle.
+        boolean v113Baby = false;
+        boolean v113Sitting = false;
+        boolean v113Angry = false;
+        boolean v113Tamed = false;
+        boolean sawOwnerEid = false;
+        long v113OwnerEid = -1L;
+        boolean tameable = rawType == 14 || rawType == 22;
 
         for (int i = 0; i < count && in.remaining() > 0; i++) {
             int key = in.readUnsignedVarInt();
@@ -858,6 +867,10 @@ public final class LegacyContentMapper {
                 sawV113Flags = true;
                 v113Saddled = (flags & (1L << 8)) != 0;
                 v113Chested = (flags & (1L << 34)) != 0 || (flags & (1L << 36)) != 0;
+                v113Baby = (flags & (1L << 11)) != 0;    // DATA_FLAG_BABY (identidad en el wire < 223)
+                v113Sitting = (flags & (1L << 23)) != 0;  // DATA_FLAG_SITTING interno 24 -> wire 23
+                v113Angry = (flags & (1L << 24)) != 0;    // DATA_FLAG_ANGRY interno 25 -> wire 24
+                v113Tamed = (flags & (1L << 27)) != 0;    // DATA_FLAG_TAMED interno 28 -> wire 27
                 // 0.14.x escribe flags & 0xff (incluye INLOVE bit 7, Binary.java:149);
                 // 0.15.x mantiene el historico de 6 bits.
                 long safeLow = pre80 ? (flags & 0xFFL) : (flags & 0x3FL);
@@ -896,6 +909,11 @@ public final class LegacyContentMapper {
             }
 
             switch (key) {
+                case 5 -> { // DATA_OWNER_EID (v113 key 5 LONG, EntityTameableMob.setOwner:75): dueño
+                    // de tameables. En 41..84 el cliente lo lee de la key 0x11 Int64 (ver sintesis).
+                    v113OwnerEid = type == DATA_TYPE_LONG ? in.readVarLong() : readMetaAsInt(in, type);
+                    sawOwnerEid = true;
+                }
                 case 7 -> { // DATA_AIR (v113 key 7 short -> 0.15 key 1 short)
                     int air = readMetaAsInt(in, type);
                     wroteAir = true;
@@ -919,7 +937,9 @@ public final class LegacyContentMapper {
                 }
                 case 24 -> { // DATA_ENTITY_AGE (v113 wire key 24 -> 0.15 key 14 byte)
                     int age = readMetaAsInt(in, type);
-                    if (!pre80) {
+                    // Para tameables la key 14 la escribe la sintesis de abajo con los bits de
+                    // animal (baby|sitting|angry) para no duplicar la key en un mismo dump.
+                    if (!pre80 && !tameable) {
                         out.writeByte((DATA_TYPE_BYTE << 5) | 14);
                         out.writeByte(age != 0 ? 1 : 0);
                     }
@@ -984,6 +1004,40 @@ public final class LegacyContentMapper {
                     }
                 }
                 default -> skipMetaValue(in, type);
+            }
+        }
+        // =====================================================================
+        // Tameables (Wolf 14 / Ocelot 22) en 41..84: sintesis del estado real del cliente
+        // 0.14.x/0.15.x segun REA de libminecraftpe014.so y libminecraftpe015.so (identico):
+        // - AgableMob::DATA_FLAGS_ID = 14 (constante exportada en ambos binarios): la key 0x0E
+        //   es un BYTE de flags de animal con bits por posicion: bit 0 = baby
+        //   (AgableMob::DATAFLAG_ISBABY = 0, AgableMob::isBaby), bit 1 = sitting
+        //   (TamableAnimal::isSitting 0x00500a2c/0x00bce284 -> getAnimalFlag(1)), bit 2 =
+        //   angry (Wolf::isAngry 0x0050f360/0x00bcf230 -> getAnimalFlag(2)) y bit 3 =
+        //   interested (Wolf::isInterested -> getAnimalFlag(3)). Los helpers get/setAnimalFlag
+        //   (0x4d2694/0x4d1fa0 en 0.14, 0x00ba7b99/0x00ba75bd en 0.15) usan esa key 0x0E.
+        // - El ctor de TamableAnimal (0x0054475c/0x00bce0e0) define la key 0x11 (17) como
+        //   DataItemType 7 (Int64) con default -1, y TamableAnimal::isTame (0x0050ee00/
+        //   0x00bce260) = (ownerId != -1): el dueño viaja como Int64 en la key 0x11, NO como
+        //   string en 16/17 como asumia Nukkit-Retro (EntityTameable.java:16-17, sin base en el
+        //   binario). SynchedEntityData::unpack (0x004e6e94) acepta cualquier key 0..31 y
+        //   _writeDataItem (0x004d1a58) escribe (type<<5)|(key&0x1F) con type 7 = LInt64.
+        // El wire v113 expone: BABY bit 11 (identidad, BaseEntity.setBaby -> setDataFlag;
+        //   Nukkit-MOT jamas escribe DATA_ENTITY_AGE), SITTING bit 23 / ANGRY bit 24 / TAMED
+        //   bit 27 del DATA_FLAGS (EntityMetadata.convertFlagsToDataVersions:189-209: interno
+        //   24/25/28 -> wire 23/24/27) y DATA_OWNER_EID en la key 5 LONG (solo presente cuando
+        //   hay dueño). En los deltas sin key 0 no se toca la key 0x0E y en los deltas sin key 5
+        //   no se reescribe la 0x11, para conservar el estado ya aprendido por el cliente.
+        if (tameable) {
+            if (sawV113Flags) {
+                int animalFlags = (v113Baby ? 0x01 : 0) | (v113Sitting ? 0x02 : 0)
+                        | (rawType == 14 && v113Angry ? 0x04 : 0); // angry solo aplica al lobo
+                out.writeByte((DATA_TYPE_BYTE << 5) | 0x0E);
+                out.writeByte(animalFlags);
+            }
+            if (sawOwnerEid || (sawV113Flags && !v113Tamed)) {
+                out.writeByte((DATA_TYPE_LONG << 5) | 0x11);
+                out.writeLongLE(v113Tamed ? v113OwnerEid : -1L);
             }
         }
         if (pre80) {
@@ -1103,7 +1157,9 @@ public final class LegacyContentMapper {
 
     /**
      * Traduce metadata v113 para clientes 90..112:
-     * - En < 110 corrige desplazamiento de bits 19..41 en DATA_FLAGS (+3 bits en 110+)
+     * - El DATA_FLAGS del wire v113 es dataVersions[0] (EntityMetadata.convertFlagsToDataVersions,
+     *   SITTING=23, ANGRY=24, TAMED=27...), no el layout interno: los remapeos de abajo parten
+     *   de ese wire hacia las tablas ActorMetadataList FLAGS PROTOCOL_90 / PROTOCOL_110.
      * - Remapea keys 40..44 segun ActorMetadataList PROTOCOL_90 vs PROTOCOL_110
      * - Filtra VECTOR3F y keys especificas de entidades reemplazadas
      */
@@ -1126,19 +1182,34 @@ public final class LegacyContentMapper {
             if (key == 0 && type == DATA_TYPE_LONG) {
                 long flags = in.readVarLong();
                 if (dst.isBefore110()) {
-                    // ActorMetadataList::PROTOCOL_90: 0..18 iguales, 23..28 -> 19..24, 30..41 -> 25..36
+                    // Wire v113 (dataVersions[0]) -> FLAGS PROTOCOL_90 (0.16.x-1.0.x, ActorMetadataList.php):
+                    // 0..18 identidad; SITTING(23)..TAMED(27) -> 20..24 (SITTING=20, ANGRY=21,
+                    // INTERESTED=22, CHARGED=23, TAMED=24); LEASHED(29) -> 25; GLIDING(30)..IDLING(39)
+                    // -> 27..36 (GLIDING=27, ELDER=28, MOVING=29, BREATHING=30, CHESTED=31,
+                    // STACKABLE=32, SHOWBASE=33, REARING=34, VIBRATING=35, IDLING=36). Se
+                    // descartan 19..22 (CAN_CLIMB/SWIMMER/CAN_FLY/WALKER-RESTING, inexistentes en
+                    // 0.16), ORPHANED(28) y 40+ (sin equivalente en 90).
                     long low = flags & 0x7FFFFL;
-                    long mid = ((flags >>> 23) & 0x3FL) << 19;
-                    long high = ((flags >>> 30) & 0xFFFL) << 25;
-                    flags = low | mid | high;
+                    long mid = ((flags >>> 23) & 0x1FL) << 20;
+                    long leash = ((flags >>> 29) & 0x1L) << 25;
+                    long high = ((flags >>> 30) & 0x3FFL) << 27;
+                    flags = low | mid | leash | high;
                 } else {
-                    // ActorMetadataList::PROTOCOL_110: omite WALKER(22), ORPHANED(29), CAN_DASH(46) y HAS_COLLISION(48+)
-                    long low = flags & 0x3FFFFFL;
-                    long mid = ((flags >>> 23) & 0x3FL) << 22;
-                    long high = ((flags >>> 30) & 0x3FFFL) << 28;
-                    long mount = ((flags >>> 44) & 0x3L) << 43;
-                    long linger = ((flags >>> 47) & 0x1L) << 45;
-                    flags = low | mid | high | mount | linger;
+                    // Wire v113 (dataVersions[0]) -> FLAGS PROTOCOL_110 (1.1.0.0-0.9): el layout 1.1 es
+                    // identico al propio wire v113 (ActorMetadataList.php 110: SITTING=23, ANGRY=24,
+                    // INTERESTED=25, CHARGED=26, TAMED=27, GLIDING=30, ELDER=31, MOVING=32,
+                    // BREATHING=33, CHESTED=34, STACKABLE=35, SHOWBASE=36, REARING=37, VIBRATING=38,
+                    // IDLING=39, EVOKER_SPELL=40, CHARGE_ATTACK=41, WASD_CONTROLLED=43,
+                    // CAN_POWER_JUMP=44, LINGER=45): 0..27 identidad (el bit 22 del wire es la zona
+                    // WALKER/RESTING del dataVersions[0] y 1.1 lo lee como RESTING), ORPHANED(28)
+                    // fuera (1.1 tiene LEASHED=28), LEASHED(29) -> 28, 30..41 identidad y 43..44
+                    // identidad; 42 y 45+ fuera (45 es la zona de colision LINGER/CAN_DASH/
+                    // HAS_COLLISION del dataVersions[0]).
+                    long low = flags & 0x0FFFFFFFL;
+                    long leash = ((flags >>> 29) & 0x1L) << 28;
+                    long high = flags & 0x3FFC0000000L;   // bits 30..41 (2^42-2^30)
+                    long mount = flags & 0x180000000000L; // bits 43..44 (2^45-2^43)
+                    flags = low | leash | high | mount;
                 }
                 writtenCount++;
                 entries.writeUnsignedVarInt(0);
