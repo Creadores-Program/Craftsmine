@@ -212,6 +212,7 @@ public final class PacketTranslator {
             case 0x32 -> translateContainerSetSlotInbound(payload, source);
             case 0x36 -> translateCraftingEventInbound(payload, source);
             case 0x37 -> translateAdventureSettingsInbound(payload, source);
+            case 0x38 -> translateBlockEntityDataInbound(payload, source);
             case 0x39 -> translatePlayerInputInbound(payload, source);
             case 0x44 -> translateMapInfoRequestInbound(payload, source);
             case 0x45 -> translateRequestChunkRadiusInbound(payload, source);
@@ -3053,6 +3054,50 @@ public final class PacketTranslator {
         out.writeIntBE(mappedFlags);
         out.writeIntBE(Math.min(2, cmdPerm));
         out.writeIntBE(2); // PERMISSION_HOST (Neko-OLD update:107-108 manda userPermission=0x2/globalPermission=0x2)
+        return out.toByteArray();
+    }
+
+    /**
+     * Traduce un BlockEntityDataPacket entrante (edicion de letreros, cofres con NBT custom, etc.)
+     * desde el protocolo legado hacia el canonico v113 de Nukkit-MOT.
+     * <p>
+     * Wire legado verificado con PocketMine-MP de la era commit a commit:
+     * 0.14.3/0.15.x (41-84) usan 3xInt big-endian + NBT LittleEndian clasico
+     * (Player.php:2820-2821 lee NBT::LITTLE_ENDIAN sin flag network; Binary::readInt = unpack("N")
+     * = BE), 0.16 (90-91) usa VarInt(x)+Byte(y)+VarInt(z) + NBT network (Player.php:2832-2833 con
+     * network=true: getString=getByte len, getInt=Binary::readVarInt) y 92-112 comparte el layout
+     * VarInt/UnsignedVarInt/VarInt + NBT network de v113.
+     * <p>
+     * Sin este case, el switch inbound reenviaba el payload crudo: el lector v113
+     * (Player.java:6497-6505 decodifica BlockVector3 con VarInt/UnsignedVarInt/VarInt y el NBT con
+     * NBTIO.read(..., LITTLE_ENDIAN, network=true)) consumia los IntBE del 0.14/0.15 como VarInts
+     * inservibles -> coordenadas invalidas -> getBlockEntity(pos)=null y el texto del letrero
+     * jamas llegaba a BlockEntitySign.updateCompoundTag (Text1-Text4), aunque el texto escrito
+     * por jugadores 1.1+ (que si genera 0x38 canonico) funcionaba. Espejo exacto del outbound
+     * translateBlockEntityDataOutbound: solo coords + transcodificacion NBT, sin tocar el contenido.
+     */
+    private static byte[] translateBlockEntityDataInbound(byte[] payload, LegacyProtocol src) {
+        LegacyStream in = LegacyStream.reader(payload);
+        int[] bp;
+        byte[] rawNbt;
+        byte[] canonicalNbt;
+        try {
+            bp = in.readBlockPosition(src);
+            rawNbt = in.readRemaining();
+            canonicalNbt = LegacyNbtConverter.transcodeBlockEntityNbtToCanonical(rawNbt, src);
+        } catch (RuntimeException malformed) {
+            // NBT truncado/corrupto (IndexOutOfBoundsException, tipo desconocido, depth): dropear
+            // el paquete en vez de propagar la excepcion al pipeline; un cliente legado maliciosa o
+            // desincronizada no debe tumbar el lote completo de sub-paquetes validos.
+            return new byte[0];
+        }
+        if (canonicalNbt == null || canonicalNbt.length == 0) {
+            // Sin NBT valido no hay nada que el servidor pueda aplicar: suprimir evita ecos corruptos.
+            return new byte[0];
+        }
+        LegacyStream out = LegacyStream.writer(16 + canonicalNbt.length);
+        out.writeBlockPosition(LegacyProtocol.PROTOCOL_113, bp[0], bp[1], bp[2]);
+        out.writeBytes(canonicalNbt);
         return out.toByteArray();
     }
 
