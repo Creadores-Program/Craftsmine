@@ -430,6 +430,31 @@ public final class LegacyNbtConverter {
     }
 
     /**
+     * Transcodifica el NBT de un BlockEntityDataPacket entrante desde el formato del cliente legado
+     * {@code src} hacia el NetworkLittleEndianNBT canonico v113 que espera Nukkit-MOT
+     * (Player.java:6497-6505: NBTIO.read(namedTag, LITTLE_ENDIAN, network=true)).
+     * <p>
+     * 41-84 envian LittleEndianNBT clasico (strings con Short LE, Int/Long LE fijos; PocketMine-MP
+     * 0.14.3/0.15.x Player.php:2820-2821 lee sin flag network) y 90-112 ya envian NBT network
+     * (PMMP 0.16 Player.php:2832-2833 con network=true), por lo que la salida de 90-112 es el
+     * mismo byte stream (transcodificacion identidad network->network).
+     *
+     * @return el NBT canonico v113, o {@code null} si el payload no es un CompoundTag raiz valido.
+     */
+    public static byte[] transcodeBlockEntityNbtToCanonical(byte[] legacyNbt, LegacyProtocol src) {
+        if (legacyNbt == null || legacyNbt.length == 0) {
+            return null;
+        }
+        boolean srcNetwork = !src.isBefore90();
+        LegacyStream in = LegacyStream.reader(legacyNbt);
+        LegacyStream out = LegacyStream.writer(Math.max(16, legacyNbt.length));
+        if (!transcodeRootTag(in, out, srcNetwork, true)) {
+            return null;
+        }
+        return out.toByteArray();
+    }
+
+    /**
      * Transcodifica directamente un CompoundTag raiz entre formato network y little-endian sin usar NBTIO.
      */
     public static boolean transcodeRootTag(
