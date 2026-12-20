@@ -564,10 +564,22 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             if (targetProto.getProtocol() < 40) {
                 metrics.recordOutboundTranslated(System.nanoTime() - startNanos);
                 ReferenceCountUtil.release(buf);
+                int chunkPid = PacketIdMapper.toLegacy(targetProto, ProtocolInfo_v113.FULL_CHUNK_DATA_PACKET & 0xFF);
                 for (int i = 0; i < legacySubs.size(); i++) {
                     byte[] packet = legacySubs.get(i);
                     if (packet == null || packet.length == 0) {
                         continue;
+                    }
+                    // 0.11/0.12/0.13 esperan el chunk dentro de un BatchPacket comprimido
+                    // (PocketMine 1.5): 83 KB de columnas en un frame RakNet crudo desborda
+                    // el parser del cliente de era y lo cierra al entrar al mundo.
+                    if (targetProto.getProtocol() >= 27
+                            && chunkPid != PacketIdMapper.UNMAPPED
+                            && (packet[0] & 0xFF) == chunkPid) {
+                        packet = BatchCodec.encodeRakNetBatchBody(
+                                targetProto, java.util.List.of(packet),
+                                config.getCompressionLevel(), state.isLegacy012LengthPrefixed()
+                        );
                     }
                     ByteBuf outBuf = ctx.alloc().buffer(packet.length);
                     outBuf.writeBytes(packet);
