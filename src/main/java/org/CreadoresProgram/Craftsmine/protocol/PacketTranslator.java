@@ -2381,7 +2381,10 @@ public final class PacketTranslator {
             return 2;
         }
         byte[] nbt = slot.nbt();
-        return 7 + (nbt != null ? nbt.length : 0);
+        // Mismo tope u16 que writeLegacy014SlotTo (>0xFFFF => sin NBT): el tamano y el
+        // escritor deben acordar exactamente para que el buffer manual no quede ni corto ni largo.
+        int nbtLen = (nbt == null || nbt.length > 0xFFFF) ? 0 : nbt.length;
+        return 7 + nbtLen;
     }
 
     private static int writeLegacy014SlotTo(byte[] buf, int off, LegacyStream.LegacySlot slot) {
@@ -2399,6 +2402,12 @@ public final class PacketTranslator {
         buf[off++] = (byte) meta;
         byte[] nbt = slot.nbt();
         int nbtLen = nbt != null ? nbt.length : 0;
+        if (nbtLen > 0xFFFF) {
+            // El prefijo es u16 en el cliente de era (uxth en Item::readUserData,
+            // libminecraftpe014.so 0x00519776): el slot viaja sin NBT antes que desalinear
+            // el resto del paquete con una longitud truncada.
+            nbtLen = 0;
+        }
         buf[off++] = (byte) (nbtLen & 0xFF);
         buf[off++] = (byte) ((nbtLen >>> 8) & 0xFF);
         if (nbtLen > 0) {

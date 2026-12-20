@@ -271,9 +271,15 @@ public final class LegacyStream {
                 meta = -1;
             }
         }
+        // Longitud del NBT del slot. El cliente de era la lee como u16 puro (uxth en
+        // Item::readUserData: libminecraftpe014.so 0x00519776 / libminecraftpe015.so 0x00C8A4E2,
+        // seguido de resize(len)+readBytes(len)): 0xFFFF es una longitud valida (65535) para
+        // 41-84 y SOLO el nucleo v113 usa el marcador 0xFFFF + byte de version
+        // (NetworkLittleEndianNBT). Limitar el marcador a familias >= 90 evita descartar un
+        // NBT legitimo de 65535 bytes que envia un cliente de era.
         int nbtLen = readShortLE();
         byte[] nbt = new byte[0];
-        if (nbtLen == 0xFFFF) {
+        if (nbtLen == 0xFFFF && !protocol.isBefore90()) {
             // Formato network (0xFFFF + byte version + NetworkLittleEndianNBT): convertir a LittleEndianNBT
             nbt = LegacyNbtConverter.convertNetworkNbtStreamSlice(this, true);
         } else if (nbtLen > 0) {
@@ -551,8 +557,18 @@ public final class LegacyStream {
             nbt = LegacyNbtConverter.ensureMapUuidStringTag(nbt);
         }
         if (nbt != null && nbt.length > 0) {
-            writeShortLE(nbt.length);
-            writeBytes(nbt);
+            if (protocol.isBefore90() && nbt.length > 0xFFFF) {
+                // El prefijo de longitud del slot de era es u16 (uxth en Item::readUserData,
+                // libminecraftpe014.so 0x00519776 / libminecraftpe015.so 0x00C8A4E2): un NBT que
+                // desborde 16 bits no puede viajar en un slot 41-84 (el cliente haria resize de
+                // un valor truncado y todo el resto del contenedor quedaria desalineado). En
+                // 41-89 se conserva integro en 41..84 SOLO si cabe; en caso contrario el slot
+                // viaja sin NBT (equivalente al item de era sin datos), nunca desalineado.
+                writeShortLE(0);
+            } else {
+                writeShortLE(nbt.length);
+                writeBytes(nbt);
+            }
         } else {
             writeShortLE(0);
         }
