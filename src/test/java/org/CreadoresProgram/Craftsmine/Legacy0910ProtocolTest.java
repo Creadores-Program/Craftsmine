@@ -200,7 +200,9 @@ class Legacy0910ProtocolTest {
 
         byte[] reply = Legacy0910Translator.buildServerHandshake(connect.toByteArray(), 19132);
         assertEquals(0x10, reply[0] & 0xFF);
-        int offset = 1 + 4 + 1 + 2 + 4 + 32 + 2;
+        // pid + cookie(4) + security(1) + port(2) + 10 entradas(3B len + 4B data) + short(2)
+        int offset = 1 + 4 + 1 + 2 + 10 * 7 + 2;
+        assertEquals(96, reply.length, "ServerHandshake 0.9 con prefijos triad");
         assertEquals(0x99AABBCCDDEEFF00L, readLongBE(reply, offset));
         assertEquals(0x0000000004440ba9L, readLongBE(reply, offset + 8));
     }

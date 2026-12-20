@@ -59,14 +59,24 @@ public final class Legacy0910Translator {
         out.writeBytes(new byte[]{0x04, 0x3f, 0x57, (byte) 0xfe}); // cookie fija de la era
         out.writeByte(0xcd); // security flags
         out.writeShortBE(serverPort & 0xFFFF);
-        out.writeBytes(new byte[]{(byte) 0xf5, (byte) 0xff, (byte) 0xff, (byte) 0xf5});
-        for (int i = 0; i < 8; i++) {
-            out.writeBytes(new byte[]{(byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff});
+        // putDataArray: cada entrada lleva un prefijo triad BE de longitud + bytes.
+        writeDataArrayEntry(out, new byte[]{(byte) 0xf5, (byte) 0xff, (byte) 0xff, (byte) 0xf5});
+        for (int i = 0; i < 9; i++) {
+            writeDataArrayEntry(out, new byte[]{(byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff});
         }
         out.writeShortBE(0);
         out.writeLongBE(session);
         out.writeLongBE(0x0000000004440ba9L);
         return out.toByteArray();
+    }
+
+
+    private static void writeDataArrayEntry(LegacyStream out, byte[] data) {
+        int len = data.length;
+        out.writeByte((len >>> 16) & 0xFF);
+        out.writeByte((len >>> 8) & 0xFF);
+        out.writeByte(len & 0xFF);
+        out.writeBytes(data);
     }
 
     /**

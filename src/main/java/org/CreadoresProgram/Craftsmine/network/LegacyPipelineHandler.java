@@ -402,10 +402,10 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int v113Pid = v113Sub[0] & 0xFF;
                 try {
-                    // TODO(0.11): full CraftingData/CraftingEvent format.
-                    // 0.11-0.13: CraftingData/CraftingEvent aun no tienen formato validado;
-                    // se omiten para no tumbar el cliente. El resto del trafico pasa normal.
-                    if (targetProto.getProtocol() < 40 && (v113Pid == 0x35 || v113Pid == 0x36)) {
+                    // TODO(0.11): full CraftingData/CraftingEvent format (0.12/0.13 ya se traducen:
+                    // su layout es el de bedwarsa/PocketMine 1.5 y el cliente 0.12 necesita
+                    // el paquete completo con cleanRecipes al final).
+                    if (targetProto.getProtocol() < 28 && (v113Pid == 0x35 || v113Pid == 0x36)) {
                         logger.debug(Category.DROP, String.format(
                                 "DROP crafting legacy [%s | p%d] v113 pid=0x%02x",
                                 state.getUsername(), targetProto.getProtocol(), v113Pid));

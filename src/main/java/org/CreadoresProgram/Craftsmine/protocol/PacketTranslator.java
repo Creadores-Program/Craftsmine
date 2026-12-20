@@ -3050,11 +3050,10 @@ public final class PacketTranslator {
     }
 
     private static byte[] translateCraftingDataOutbound(byte[] payload, LegacyProtocol dst) {
-        if (dst.getProtocol() < 40) {
-            // 0.12/0.13: lista de recetas vacia (int32 count = 0). El formato completo
-            // aun no es compatible; una lista vacia evita el crash y deja el cliente estable.
-            return new byte[]{0, 0, 0, 0};
-        }
+        // 0.12/0.13 usan el mismo layout que bedwarsa (PocketMine 1.5):
+        // int32 count, [int32 type, int32 size, data]..., byte cleanRecipes.
+        // Antes se devolvia solo int32(0) SIN el byte cleanRecipes: el cliente 0.12
+        // leia fuera del paquete y crasheaba al abrir inventario/mesa de crafteo.
         LegacyStream in = LegacyStream.reader(payload);
         int count = in.readUnsignedVarInt();
 

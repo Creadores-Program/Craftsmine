@@ -133,6 +133,43 @@ public final class LegacyNbtConverter {
         return out.toByteArray();
     }
 
+
+    /**
+     * Igual que {@link #convertChunkTileEntities(byte[], LegacyProtocol)} pero envuelve los
+     * compounds en un TAG_List raiz. Los clientes 0.11 de era leen los tiles del chunk como
+     * lista (PocketMine 1.5 McRegion/Genisys 0.12: NBT::setData($list)), no como compounds
+     * concatenados; enviarlos concatenados hacia que el cliente 0.11 crasheara al cargar el chunk.
+     */
+    public static byte[] convertChunkTileEntitiesAsList(byte[] v113Tiles, LegacyProtocol dst) {
+        if (v113Tiles == null || v113Tiles.length == 0) {
+            return new byte[0];
+        }
+        ByteArrayInputStream bais = new ByteArrayInputStream(v113Tiles);
+        ListTag<CompoundTag> list = new ListTag<>();
+        while (bais.available() > 0) {
+            try {
+                Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, true);
+                if (!(parsed instanceof CompoundTag compound)) {
+                    break;
+                }
+                CompoundTag sanitized = sanitizeTileCompound(compound, dst);
+                if (sanitized != null) {
+                    list.add(sanitized);
+                }
+            } catch (IOException e) {
+                break;
+            }
+        }
+        if (list.isEmpty()) {
+            return new byte[0];
+        }
+        try {
+            return NBTIO.write(list, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException e) {
+            return new byte[0];
+        }
+    }
+
     /**
      * Convierte y sanitiza el CompoundTag de un BlockEntityDataPacket (0x38 -> 0x32) para {@code dst}.
      * Retorna {@code null} si el tile entity no existe en la version destino y el paquete debe suprimirse.
@@ -204,10 +241,12 @@ public final class LegacyNbtConverter {
                 clean11.putShort("CookTime", (short) 0);
             }
             if ("Sign".equals(tileId)) {
-                clean11.putString("Text1", "");
-                clean11.putString("Text2", "");
-                clean11.putString("Text3", "");
-                clean11.putString("Text4", "");
+                // Conservar el texto del letrero: vaciarlo hacia que el cliente 0.11
+                // mostrara letreros en blanco y podia desincronizar el NBT del tile.
+                clean11.putString("Text1", source.getString("Text1"));
+                clean11.putString("Text2", source.getString("Text2"));
+                clean11.putString("Text3", source.getString("Text3"));
+                clean11.putString("Text4", source.getString("Text4"));
             }
             return clean11;
         }

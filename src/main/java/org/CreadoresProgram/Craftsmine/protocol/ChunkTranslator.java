@@ -28,13 +28,19 @@ public final class ChunkTranslator {
             out.writeIntBE(chunkZ);
             // 0.11.0 no incluye el byte de orden; se anade desde 0.12.1.
             if (target.getProtocol() == 27) {
-                // 0.11 (PocketMine 0.11 LevelProvider::ORDER_ZXY): columnas XZY, sin byte de
-                // orden y SIN el int de extraData antes de los tiles. convertV113ChunkDataToPre92
-                // genera columnas + intLE(0) + tiles; se elimina ese int.
-                byte[] full = convertV113ChunkDataToPre92(chunkData, target);
-                int extraOffset = 32768 + 16384 * 3 + 256 + 1024;
-                byte[] converted = new byte[extraOffset];
+                // 0.11 (PocketMine 0.11 LEVEL_ZXY): columnas XZY, sin byte de orden y sin el
+                // int de extraData. convertV113ChunkDataToPre92 genera columnas + intLE(0) +
+                // tiles; se elimina SOLO el int de extraData y se CONSERVAN los tile entities
+                // (cofres/letreros/hornos). Omitirlos hacia que el cliente 0.11 no tuviera el
+                // tile en el chunk y crasheara al abrir/actualizar el bloque.
+                byte[] full = convertV113ChunkDataToPre92(chunkData, target, true);
+                int extraOffset = COLUMN_BLOCK_BYTES + COLUMN_NIBBLE_BYTES * 3 + 256 + 1024;
+                if (full.length < extraOffset + 4) {
+                    return out.toByteArray();
+                }
+                byte[] converted = new byte[full.length - 4];
                 System.arraycopy(full, 0, converted, 0, extraOffset);
+                System.arraycopy(full, extraOffset + 4, converted, extraOffset, full.length - extraOffset - 4);
                 out.writeByteArray(target, converted);
                 return out.toByteArray();
             }
@@ -193,6 +199,10 @@ public final class ChunkTranslator {
     }
 
     public static byte[] convertV113ChunkDataToPre92(byte[] v113ChunkData, LegacyProtocol target) {
+        return convertV113ChunkDataToPre92(v113ChunkData, target, false);
+    }
+
+    private static byte[] convertV113ChunkDataToPre92(byte[] v113ChunkData, LegacyProtocol target, boolean tilesAsList) {
         LegacyStream in = LegacyStream.reader(v113ChunkData);
         byte[] blockIds = new byte[COLUMN_BLOCK_BYTES];
         byte[] blockData = new byte[COLUMN_NIBBLE_BYTES];
@@ -269,7 +279,9 @@ public final class ChunkTranslator {
         }
 
         byte[] rawTiles = in.readRemaining();
-        byte[] convertedTiles = LegacyNbtConverter.convertChunkTileEntities(rawTiles, target);
+        byte[] convertedTiles = tilesAsList
+                ? LegacyNbtConverter.convertChunkTileEntitiesAsList(rawTiles, target)
+                : LegacyNbtConverter.convertChunkTileEntities(rawTiles, target);
 
         LegacyStream out = LegacyStream.writer(COLUMN_BLOCK_BYTES + COLUMN_NIBBLE_BYTES * 3 + 256 + 1024 + 4 + convertedTiles.length);
         out.writeBytes(blockIds);
