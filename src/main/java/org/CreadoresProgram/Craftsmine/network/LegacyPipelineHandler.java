@@ -402,6 +402,17 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int v113Pid = v113Sub[0] & 0xFF;
                 try {
+                    // 0.9/0.10 no entienden ResourcePacks: drop + respuesta sintetica para que
+                    // Nukkit-MOT salga de la fase RESOURCE_PACK (antes se quedaba esperando).
+                    if (targetProto.isV09Family() && config.isAutoBypassResourcePacks015()) {
+                        if (v113Pid == (ProtocolInfo_v113.RESOURCE_PACKS_INFO_PACKET & 0xFF)) {
+                            needSyntheticRpComplete = true;
+                            continue;
+                        }
+                        if (v113Pid == (ProtocolInfo_v113.RESOURCE_PACK_STACK_PACKET & 0xFF)) {
+                            continue;
+                        }
+                    }
                     // TODO(0.11): full CraftingData/CraftingEvent format (0.12/0.13 ya se traducen:
                     // su layout es el de bedwarsa/PocketMine 1.5 y el cliente 0.12 necesita
                     // el paquete completo con cleanRecipes al final).

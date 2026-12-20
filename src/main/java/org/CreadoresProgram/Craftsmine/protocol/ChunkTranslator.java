@@ -184,7 +184,8 @@ public final class ChunkTranslator {
             out.writeIntLE(extra[0]);
             out.writeShortLE(extra[1]);
         }
-        // tiles omitidos para 0.11-0.13 (formato aun no validado)
+        // 0.11-0.13 esperan los tiles como TAG_List al final (PocketMine 1.5/Genisys 0.12).
+        out.writeBytes(LegacyNbtConverter.convertChunkTileEntitiesAsList(in.readRemaining(), target));
         return out.toByteArray();
     }
 
