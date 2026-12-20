@@ -179,6 +179,10 @@ public final class BatchCodec {
         int pid = body[0] & 0xFF;
 
         if (knownProto != null) {
+            if (knownProto.isV09Family()) {
+                // 0.9.x-0.10.x no usa BatchPacket: 0x92 es AddPainting y 0xB1 ContainerClose.
+                return List.of(body);
+            }
             if (knownProto.getProtocol() < 28) {
                 // 0.11.0: BatchPacket propio 0xb1 + int32BE(compLen) + zlib.
                 if (pid == 0xB1) {
@@ -515,6 +519,11 @@ public final class BatchCodec {
             int compressionLevel,
             boolean legacy012LengthPrefixed
     ) {
+        if (target.isV09Family()) {
+            // 0.9.x-0.10.x: sin BatchPacket. El pipeline envia cada sub-paquete como frame
+            // RakNet independiente; si se pide un unico cuerpo, se concatenan en crudo.
+            return packSubPacketsRaw(translatedSubPackets);
+        }
         if (target.getProtocol() < 28) {
             // 0.11.0: paquete suelto si es pequeno; si no, BatchPacket 0xb1 con sub-paquetes
             // concatenados sin prefijo.

@@ -38,6 +38,7 @@ public final class PacketIdMapper {
             V113_TO_LEGACY.put(family, fromV113);
         }
 
+        initV0910();
         initV011();
         initV014();
         initV012();
@@ -67,6 +68,70 @@ public final class PacketIdMapper {
         map(family, 0x03, ProtocolInfo_v113.SERVER_TO_CLIENT_HANDSHAKE_PACKET);
         map(family, 0x04, ProtocolInfo_v113.CLIENT_TO_SERVER_HANDSHAKE_PACKET);
         map(family, 0x05, ProtocolInfo_v113.DISCONNECT_PACKET);
+    }
+
+    /**
+     * 0.9.0 - 0.10.5 (protocolos 17/18/20): tabla extraida de NostalgiaCore
+     * src/network/protocol/ProtocolInfo.php (CURRENT_PROTOCOL = 18 y rama 0.10.5 = 20).
+     * La era NO usa BatchPacket (0x92 llega con 0.12), el eid de entidad es int32BE y los
+     * slots son shortBE(id) + byte(count) + shortBE(meta).
+     */
+    private static void initV0910() {
+        LegacyProtocol.Family f = LegacyProtocol.Family.V0_9_10;
+        map(f, 0x09, ProtocolInfo_v113.CLIENT_TO_SERVER_HANDSHAKE_PACKET); // ClientConnect (gestionado por el bridge)
+        map(f, 0x10, ProtocolInfo_v113.SERVER_TO_CLIENT_HANDSHAKE_PACKET); // ServerHandshake (gestionado por el bridge)
+        map(f, 0x13, ProtocolInfo_v113.CLIENT_TO_SERVER_HANDSHAKE_PACKET); // ClientHandshake (gestionado por el bridge)
+        map(f, 0x82, ProtocolInfo_v113.LOGIN_PACKET);
+        map(f, 0x83, ProtocolInfo_v113.PLAY_STATUS_PACKET);
+        map(f, 0x15, ProtocolInfo_v113.DISCONNECT_PACKET);
+        map(f, 0x85, ProtocolInfo_v113.TEXT_PACKET);
+        map(f, 0x86, ProtocolInfo_v113.SET_TIME_PACKET);
+        map(f, 0x87, ProtocolInfo_v113.START_GAME_PACKET);
+        map(f, 0x88, ProtocolInfo_v113.ADD_ENTITY_PACKET); // AddMob
+        map(f, 0x89, ProtocolInfo_v113.ADD_PLAYER_PACKET);
+        map(f, 0x8A, ProtocolInfo_v113.PLAYER_LIST_PACKET); // RemovePlayer (se reconvierte a RemoveEntity)
+        map(f, 0x8C, ProtocolInfo_v113.ADD_ENTITY_PACKET);
+        map(f, 0x8D, ProtocolInfo_v113.REMOVE_ENTITY_PACKET);
+        map(f, 0x8E, ProtocolInfo_v113.ADD_ITEM_ENTITY_PACKET);
+        map(f, 0x8F, ProtocolInfo_v113.TAKE_ITEM_ENTITY_PACKET);
+        map(f, 0x90, ProtocolInfo_v113.MOVE_ENTITY_PACKET);
+        map(f, 0x93, ProtocolInfo_v113.MOVE_ENTITY_PACKET); // MoveEntity_PosRot
+        map(f, 0x94, ProtocolInfo_v113.MOVE_ENTITY_PACKET); // RotateHead
+        map(f, 0x95, ProtocolInfo_v113.MOVE_PLAYER_PACKET);
+        map(f, 0x97, ProtocolInfo_v113.REMOVE_BLOCK_PACKET);
+        map(f, 0x98, ProtocolInfo_v113.UPDATE_BLOCK_PACKET);
+        map(f, 0x99, ProtocolInfo_v113.ADD_PAINTING_PACKET);
+        map(f, 0x9A, ProtocolInfo_v113.EXPLODE_PACKET);
+        map(f, 0x9B, ProtocolInfo_v113.LEVEL_EVENT_PACKET);
+        map(f, 0x9C, ProtocolInfo_v113.BLOCK_EVENT_PACKET);
+        map(f, 0x9D, ProtocolInfo_v113.ENTITY_EVENT_PACKET);
+        map(f, 0x9E, ProtocolInfo_v113.REQUEST_CHUNK_RADIUS_PACKET); // RequestChunk -> radio
+        map(f, 0x9F, ProtocolInfo_v113.FULL_CHUNK_DATA_PACKET); // ChunkData
+        map(f, 0xA0, ProtocolInfo_v113.MOB_EQUIPMENT_PACKET);
+        map(f, 0xA1, ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET);
+        map(f, 0xA2, ProtocolInfo_v113.INTERACT_PACKET);
+        map(f, 0xA3, ProtocolInfo_v113.USE_ITEM_PACKET);
+        map(f, 0xA4, ProtocolInfo_v113.PLAYER_ACTION_PACKET);
+        map(f, 0xA6, ProtocolInfo_v113.HURT_ARMOR_PACKET);
+        map(f, 0xA7, ProtocolInfo_v113.SET_ENTITY_DATA_PACKET);
+        map(f, 0xA8, ProtocolInfo_v113.SET_ENTITY_MOTION_PACKET);
+        map(f, 0xA9, ProtocolInfo_v113.SET_ENTITY_LINK_PACKET);
+        map(f, 0xAA, ProtocolInfo_v113.SET_HEALTH_PACKET);
+        map(f, 0xAB, ProtocolInfo_v113.SET_SPAWN_POSITION_PACKET);
+        map(f, 0xAC, ProtocolInfo_v113.ANIMATE_PACKET);
+        map(f, 0xAD, ProtocolInfo_v113.RESPAWN_PACKET);
+        map(f, 0xAE, ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET); // SendInventory
+        map(f, 0xAF, ProtocolInfo_v113.DROP_ITEM_PACKET);
+        map(f, 0xB0, ProtocolInfo_v113.CONTAINER_OPEN_PACKET);
+        map(f, 0xB1, ProtocolInfo_v113.CONTAINER_CLOSE_PACKET);
+        map(f, 0xB2, ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET);
+        map(f, 0xB3, ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET);
+        map(f, 0xB4, ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET);
+        map(f, 0xB6, ProtocolInfo_v113.TEXT_PACKET); // Chat
+        map(f, 0xB7, ProtocolInfo_v113.ADVENTURE_SETTINGS_PACKET);
+        map(f, 0xB8, ProtocolInfo_v113.BLOCK_ENTITY_DATA_PACKET);
+        map(f, 0xB9, ProtocolInfo_v113.PLAYER_INPUT_PACKET);
+        map(f, 0xBA, ProtocolInfo_v113.FULL_CHUNK_DATA_PACKET); // FullChunkData
     }
 
     /**

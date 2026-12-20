@@ -13,7 +13,7 @@ bridge.api.verify: "已验证 Nukkit-MOT 多版本 API:PacketPool v1_1_0={0} | N
 bridge.api.ok: "正常"
 bridge.api.null: "为空"
 metrics.summary: "活跃旧版会话={0} | 总连接数={1} | 现代客户端旁路={2} | 入站={3} | 出站={4} | 区块={5} | 已丢弃={6} | 平均延迟={7}us"
-raknet.enabled.v6v7: "RakNet {0} 已启用,支持版本 {5, 6, 7, 8, 9, 10, 11}(支持 0.11.0+)"
+raknet.enabled.v6v7: "RakNet {0} 已启用,支持版本 {5, 6, 7, 8, 9, 10, 11}(支持 0.9.0+)"
 raknet.enabled.v7: "RakNet {0} 已启用,支持版本 {7, 8, 9, 10, 11}(支持 0.15.0+)"
 raknet.option.error: "无法在 {0} 上更新 RAK_SUPPORTED_PROTOCOLS:{1}"
 raknet.sessions.inspect.skip: "已跳过对既有会话的检查:{0}"

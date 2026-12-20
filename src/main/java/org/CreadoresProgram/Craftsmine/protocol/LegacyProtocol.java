@@ -10,6 +10,9 @@ import java.util.List;
  */
 public enum LegacyProtocol {
 
+    PROTOCOL_17(17, "0.9.0", 5, Family.V0_9_10),
+    PROTOCOL_18(18, "0.9.5", 5, Family.V0_9_10),
+    PROTOCOL_20(20, "0.10.0 - 0.10.5", 5, Family.V0_9_10),
     PROTOCOL_27(27, "0.11.0", 5, Family.V0_11),
     PROTOCOL_28(28, "0.12.0", 6, Family.V0_12),
     PROTOCOL_34(34, "0.12.3", 6, Family.V0_12),
@@ -44,6 +47,12 @@ public enum LegacyProtocol {
     PROTOCOL_113(113, "1.1.0 - 1.1.7", 8, Family.V1_1_0);
 
     public enum Family {
+        /**
+         * 0.9.0 - 0.10.5 (RakNet 5, sin BatchPacket: cada paquete viaja como frame RakNet propio,
+         * IDs 0x82..0xbb, eids int32BE, rotaciones en bytes y slots short/byte/short).
+         * Referencia: NostalgiaCore 0.9.5 (ProtocolInfo::CURRENT_PROTOCOL = 18) y su rama 0.10.5 (20).
+         */
+        V0_9_10,
         /** 0.11.0 (RakNet 5, batch 0xb1, IDs 0x82..0xb0, sin wrapper 0x8e) */
         V0_11,
         /** 0.12.0 - 0.12.3 (batch 0x92, IDs base 0x8f, sub-paquetes sin prefijo) */
@@ -68,7 +77,7 @@ public enum LegacyProtocol {
         V1_1_0
     }
 
-    public static final int MIN_LEGACY_PROTOCOL = 27;
+    public static final int MIN_LEGACY_PROTOCOL = 17;
     public static final int CANONICAL_NUKKIT_PROTOCOL = 113;
 
     private static final List<LegacyProtocol> ALL = Collections.unmodifiableList(Arrays.asList(values()));
@@ -99,6 +108,11 @@ public enum LegacyProtocol {
 
     public Family getFamily() {
         return family;
+    }
+
+    /** Familia 0.9.x-0.10.x: protocolo sin BatchPacket y con eids/slots de 32 bits. */
+    public boolean isV09Family() {
+        return family == Family.V0_9_10;
     }
 
     public boolean isBefore0140() {
@@ -163,6 +177,6 @@ public enum LegacyProtocol {
                 best = candidate;
             }
         }
-        return best != null ? best : PROTOCOL_27;
+        return best != null ? best : PROTOCOL_17;
     }
 }

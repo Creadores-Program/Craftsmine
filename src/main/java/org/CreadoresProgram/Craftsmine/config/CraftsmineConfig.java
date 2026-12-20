@@ -54,7 +54,7 @@ public final class CraftsmineConfig {
         this.language = cfg.getString("language", CraftsmineLang.DEFAULT_LANGUAGE);
         CraftsmineLang.setLanguage(this.language);
 
-        this.minProtocol = Math.max(27, cfg.getInt("protocols.min-protocol", 27));
+        this.minProtocol = Math.max(17, cfg.getInt("protocols.min-protocol", 17));
         this.maxProtocol = Math.min(113, cfg.getInt("protocols.max-protocol", 113));
         if (this.maxProtocol < this.minProtocol) {
             this.maxProtocol = this.minProtocol;

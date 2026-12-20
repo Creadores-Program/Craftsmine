@@ -11,7 +11,7 @@ import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
 
 /**
  * API publica de CraftsmineNKM para que otros plugins de Nukkit-MOT consulten
- * el protocolo original real (80-113) de cada jugador conectado.
+ * el protocolo original real (17-113) de cada jugador conectado.
  */
 public final class CraftsmineAPI {
 

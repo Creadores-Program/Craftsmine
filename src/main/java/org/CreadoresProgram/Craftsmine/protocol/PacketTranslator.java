@@ -3844,7 +3844,23 @@ public final class PacketTranslator {
         byte[] rawSkin;
         boolean slim;
 
-        if (source.getProtocol() < 28) {
+        if (source.isV09Family()) {
+            // 0.9.x-0.10.x (NostalgiaCore LoginPacket): username + protocol1 + protocol2 +
+            // [int32 clientId] + [loginData string]. La era no envia skin ni UUID.
+            clientId = in.remaining() >= 4 ? (in.readIntBE() & 0xFFFFFFFFL) : 0L;
+            clientUuid = UUID.nameUUIDFromBytes(("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8));
+            serverAddress = "127.0.0.1:19132";
+            slim = false;
+            skinName = "Standard_Custom";
+            rawSkin = new byte[0];
+            if (in.remaining() >= 2) {
+                try {
+                    in.readString(source); // loginData (no usado por el servidor)
+                } catch (RuntimeException ignored) {
+                    // loginData truncado: continuar con skin por defecto
+                }
+            }
+        } else if (source.getProtocol() < 28) {
             // 0.11.0: [int32 clientId] + [byte slim] + [shortBE len + skin]. Sin UUID,
             // direccion de servidor ni identityPublicKey (LoginPacket de Nukkit-MOT-Retro).
             clientId = in.remaining() >= 4 ? (in.readIntBE() & 0xFFFFFFFFL) : 0L;
@@ -3887,6 +3903,10 @@ public final class PacketTranslator {
         // reescalado ni alteracion de bytes (Nukkit-MOT gestiona las skins nativamente).
         String safeUsername = (username == null || username.isBlank()) ? "Jugador" : username;
         String safeSkinId = (skinName == null || skinName.isBlank()) ? "Standard_Custom" : skinName;
+        if (rawSkin == null || rawSkin.length == 0) {
+            // Skin transparente 64x32 valida para clientes de era (Nukkit valida el tamano).
+            rawSkin = new byte[64 * 32 * 4];
+        }
 
         StringBuilder chainPayload = new StringBuilder(192);
         chainPayload.append("{\"extraData\":{\"displayName\":");

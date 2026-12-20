@@ -13,7 +13,7 @@ bridge.api.verify: "Nukkit-MOT Multiversion API verificada: PacketPool v1_1_0={0
 bridge.api.ok: "OK"
 bridge.api.null: "NULL"
 metrics.summary: "Sesiones legadas activas={0} | Total conexiones={1} | Bypass modernos={2} | In={3} | Out={4} | Chunks={5} | Omitidos={6} | Latencia promedio={7}us"
-raknet.enabled.v6v7: "RakNet {0} habilitado para versiones {5, 6, 7, 8, 9, 10, 11} (soporte 0.11.0+)"
+raknet.enabled.v6v7: "RakNet {0} habilitado para versiones {5, 6, 7, 8, 9, 10, 11} (soporte 0.9.0+)"
 raknet.enabled.v7: "RakNet {0} habilitado para versiones {7, 8, 9, 10, 11} (soporte 0.15.0+)"
 raknet.option.error: "No se pudo actualizar RAK_SUPPORTED_PROTOCOLS en {0}: {1}"
 raknet.sessions.inspect.skip: "Inspeccion de sesiones previas omitida: {0}"
