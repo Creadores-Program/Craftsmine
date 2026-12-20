@@ -2432,6 +2432,22 @@ public final class PacketTranslator {
         int hotbarSlot = in.remaining() > 0 ? in.readByte() : 0;
         int windowId = in.remaining() > 0 ? in.readByte() : 0;
 
+        if (dst.getProtocol() == 27) {
+            // 0.11 PlayerEquipment (0x98): eid long + item short + meta short + slot byte
+            // + selectedSlot byte. NO usa el slot de 5 bytes de 0.12+.
+            int id = item == null ? 0 : Math.max(0, item.id());
+            int meta = item == null || item.meta() < 0 ? 0 : item.meta();
+            byte[] out = new byte[14];
+            writeLongBE(out, 0, eid);
+            out[8] = (byte) ((id >>> 8) & 0xFF);
+            out[9] = (byte) (id & 0xFF);
+            out[10] = (byte) ((meta >>> 8) & 0xFF);
+            out[11] = (byte) (meta & 0xFF);
+            out[12] = (byte) (invSlot & 0xFF);
+            out[13] = (byte) (hotbarSlot & 0xFF);
+            return out;
+        }
+
         if (dst.isBefore80()) {
             // El eid fluye crudo y coincide con el eid real de StartGamePacket en 0.14.x.
             // Familia 0.14 (41-70): forzar map_uuid a StringTag de la era ANTES de dimensionar
@@ -2461,6 +2477,19 @@ public final class PacketTranslator {
     private static byte[] translateMobArmorOutbound(byte[] payload, LegacyProtocol dst, LegacySessionState state) {
         LegacyStream in = LegacyStream.reader(payload);
         long eid = in.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113);
+        if (dst.getProtocol() == 27) {
+            // 0.11 PlayerArmorEquipment (0x99): eid long + 4 bytes con el itemId de cada
+            // pieza (sin slot de 5 bytes, sin count/meta/NBT).
+            byte[] out = new byte[12];
+            writeLongBE(out, 0, eid);
+            for (int i = 0; i < 4; i++) {
+                LegacyStream.LegacySlot armor = in.remaining() > 0
+                        ? LegacyContentMapper.mapSlotOutbound(in.readSlot(LegacyProtocol.PROTOCOL_113), dst, false)
+                        : LegacyStream.LegacySlot.AIR;
+                out[8 + i] = (byte) (armor == null ? 0 : Math.max(0, armor.id()));
+            }
+            return out;
+        }
         if (dst.isBefore80()) {
             // El eid fluye crudo y coincide con el eid real de StartGamePacket en 0.14.x.
             LegacyStream.LegacySlot s0 = in.remaining() > 0

@@ -430,6 +430,52 @@ class Legacy011PacketFormatTest {
         }
     }
 
+
+    @Test
+    void equipment011UsesPlayerEquipmentAndArmorLayouts() {
+        LegacyStream eq = LegacyStream.writer(64);
+        eq.writeByte(ProtocolInfo_v113.MOB_EQUIPMENT_PACKET & 0xFF);
+        eq.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 99L);
+        eq.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(
+                276, 0, 1, new byte[0], new String[0], new String[0]));
+        eq.writeByte(3); // invSlot
+        eq.writeByte(3); // hotbarSlot
+        eq.writeByte(0);
+        byte[] legacyEq = PacketTranslator.translateOutbound(
+                eq.toByteArray(), LegacyProtocol.PROTOCOL_27, false).legacyPacket();
+        assertNotNull(legacyEq);
+        assertEquals(0x98, legacyEq[0] & 0xFF);
+        assertEquals(15, legacyEq.length, "PlayerEquipment 0.11: pid + eid+item+meta+slot+selected");
+        LegacyStream r = LegacyStream.reader(legacyEq, 1, legacyEq.length - 1);
+        assertEquals(99L, r.readLongBE());
+        assertEquals(276, r.readShortBE());
+        assertEquals(0, r.readShortBE());
+        assertEquals(3, r.readByte());
+        assertEquals(3, r.readByte());
+        assertEquals(0, r.remaining());
+
+        LegacyStream armor = LegacyStream.writer(64);
+        armor.writeByte(ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET & 0xFF);
+        armor.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 99L);
+        armor.writeSlot(LegacyProtocol.PROTOCOL_113, new LegacyStream.LegacySlot(
+                298, 0, 1, new byte[0], new String[0], new String[0]));
+        armor.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        armor.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        armor.writeSlot(LegacyProtocol.PROTOCOL_113, LegacyStream.LegacySlot.AIR);
+        byte[] legacyArmor = PacketTranslator.translateOutbound(
+                armor.toByteArray(), LegacyProtocol.PROTOCOL_27, false).legacyPacket();
+        assertNotNull(legacyArmor);
+        assertEquals(0x99, legacyArmor[0] & 0xFF);
+        assertEquals(13, legacyArmor.length, "PlayerArmorEquipment 0.11: pid + eid + 4 bytes");
+        LegacyStream ar = LegacyStream.reader(legacyArmor, 1, legacyArmor.length - 1);
+        assertEquals(99L, ar.readLongBE());
+        assertEquals(42, ar.readByte(), "298 -> id legacy 42 en 0.11");
+        assertEquals(0, ar.readByte());
+        assertEquals(0, ar.readByte());
+        assertEquals(0, ar.readByte());
+        assertEquals(0, ar.remaining());
+    }
+
     private static byte[] v113StartGame(long unique, long runtime) {
         LegacyStream w = LegacyStream.writer(128);
         w.writeByte(ProtocolInfo_v113.START_GAME_PACKET & 0xFF);
