@@ -386,6 +386,50 @@ class Legacy011PacketFormatTest {
         return w.toByteArray();
     }
 
+
+    @Test
+    void eraSlotNbtLengthClampsAtU16WithoutMisaligning() {
+        for (LegacyProtocol protocol : new LegacyProtocol[]{LegacyProtocol.PROTOCOL_34, LegacyProtocol.PROTOCOL_70}) {
+            byte[] maxNbt = new byte[0xFFFF];
+            java.util.Arrays.fill(maxNbt, (byte) 0x41);
+            LegacyStream.LegacySlot maxSlot = new LegacyStream.LegacySlot(
+                    1, 0, 1, maxNbt, new String[0], new String[0]);
+
+            LegacyStream writer = LegacyStream.writer(0xFFFF + 16);
+            writer.writeSlot(protocol, maxSlot);
+            byte[] encoded = writer.toByteArray();
+            assertEquals(2 + 1 + 2 + 2 + 0xFFFF, encoded.length);
+            LegacyStream prefix = LegacyStream.reader(encoded);
+            assertEquals(1, prefix.readShortBE());
+            assertEquals(1, prefix.readByte());
+            assertEquals(0, prefix.readShortBE());
+            int declared = protocol.getProtocol() <= 39 ? prefix.readShortBE() : prefix.readShortLE();
+            assertEquals(0xFFFF, declared, "65535 debe viajar como u16 valido en " + protocol);
+            assertEquals(0xFFFF, prefix.remaining());
+
+            LegacyStream roundTrip = LegacyStream.reader(encoded);
+            assertEquals(0xFFFF, roundTrip.readSlot(protocol).nbt().length,
+                    "readSlot no debe confundir 65535 con el marcador v113 en " + protocol);
+
+            LegacyStream.LegacySlot overflow = new LegacyStream.LegacySlot(
+                    1, 0, 1, new byte[0x10000], new String[0], new String[0]);
+            LegacyStream overflowWriter = LegacyStream.writer(0x10008);
+            overflowWriter.writeSlot(protocol, overflow);
+            byte[] overflowEncoded = overflowWriter.toByteArray();
+            assertEquals(7, overflowEncoded.length,
+                    ">65535 debe viajar sin NBT, sin truncar ni desalinear en " + protocol);
+            LegacyStream overflowPrefix = LegacyStream.reader(overflowEncoded);
+            overflowPrefix.readShortBE();
+            overflowPrefix.readByte();
+            overflowPrefix.readShortBE();
+            int overflowLen = protocol.getProtocol() <= 39
+                    ? overflowPrefix.readShortBE()
+                    : overflowPrefix.readShortLE();
+            assertEquals(0, overflowLen);
+            assertEquals(0, overflowPrefix.remaining());
+        }
+    }
+
     private static byte[] v113StartGame(long unique, long runtime) {
         LegacyStream w = LegacyStream.writer(128);
         w.writeByte(ProtocolInfo_v113.START_GAME_PACKET & 0xFF);

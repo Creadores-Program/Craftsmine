@@ -373,6 +373,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int v113Pid = v113Sub[0] & 0xFF;
                 try {
+                    // TODO(0.11): full CraftingData/CraftingEvent format.
                     // 0.11-0.13: CraftingData/CraftingEvent aun no tienen formato validado;
                     // se omiten para no tumbar el cliente. El resto del trafico pasa normal.
                     if (targetProto.getProtocol() < 40 && (v113Pid == 0x35 || v113Pid == 0x36)) {

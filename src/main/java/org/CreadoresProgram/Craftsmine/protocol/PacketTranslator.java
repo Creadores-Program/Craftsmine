@@ -2535,7 +2535,10 @@ public final class PacketTranslator {
             return 2;
         }
         byte[] nbt = slot.nbt();
-        return 7 + (nbt != null ? nbt.length : 0);
+        // Mismo tope u16 que writeLegacy014SlotTo (>0xFFFF => sin NBT): tamano y escritor
+        // deben coincidir para que el buffer manual no quede corto ni largo.
+        int nbtLen = (nbt == null || nbt.length > 0xFFFF) ? 0 : nbt.length;
+        return 7 + nbtLen;
     }
 
     private static int writeLegacy014SlotTo(byte[] buf, int off, LegacyStream.LegacySlot slot, LegacyProtocol protocol) {
@@ -2575,6 +2578,10 @@ public final class PacketTranslator {
         buf[off++] = (byte) (meta & 0xFF);
         byte[] nbt = slot.nbt();
         int nbtLen = nbt != null ? nbt.length : 0;
+        if (nbtLen > 0xFFFF) {
+            // Prefijo u16 en el cliente de era: >0xFFFF viaja sin NBT, nunca truncado.
+            nbtLen = 0;
+        }
         if (protocol.getProtocol() <= 39) {
             buf[off++] = (byte) ((nbtLen >>> 8) & 0xFF);
             buf[off++] = (byte) (nbtLen & 0xFF);

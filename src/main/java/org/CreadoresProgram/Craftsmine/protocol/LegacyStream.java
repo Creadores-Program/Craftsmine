@@ -285,7 +285,9 @@ public final class LegacyStream {
         // 0.11.x-0.13.2 usan short big-endian para la longitud NBT; 0.14+ usa LShort.
         int nbtLen = protocol.getProtocol() <= 39 ? readShortBE() : readShortLE();
         byte[] nbt = new byte[0];
-        if (nbtLen == 0xFFFF) {
+        // 0xFFFF es una longitud valida para clientes de era (<90); solo v113 usa el
+        // marcador 0xFFFF + byte de version (NetworkLittleEndianNBT).
+        if (nbtLen == 0xFFFF && !protocol.isBefore90()) {
             // Formato network (0xFFFF + byte version + NetworkLittleEndianNBT): convertir a LittleEndianNBT
             nbt = LegacyNbtConverter.convertNetworkNbtStreamSlice(this, true);
         } else if (nbtLen > 0) {
@@ -576,11 +578,21 @@ public final class LegacyStream {
             nbt = LegacyNbtConverter.ensureMapUuidStringTag(nbt);
         }
         if (protocol.getProtocol() <= 39) {
-            if (nbt != null && nbt.length > 0) {
+            // Prefijo u16 big-endian en 0.11-0.13.2: un NBT > 0xFFFF no cabe; el slot
+            // viaja sin NBT antes que truncar la longitud y desalinear el resto.
+            if (nbt != null && nbt.length > 0 && nbt.length <= 0xFFFF) {
                 writeShortBE(nbt.length);
                 writeBytes(nbt);
             } else {
                 writeShortBE(0);
+            }
+        } else if (protocol.isBefore90()) {
+            // 0.14-0.15 usan u16 little-endian; mismo tope.
+            if (nbt != null && nbt.length > 0 && nbt.length <= 0xFFFF) {
+                writeShortLE(nbt.length);
+                writeBytes(nbt);
+            } else {
+                writeShortLE(0);
             }
         } else if (nbt != null && nbt.length > 0) {
             writeShortLE(nbt.length);
