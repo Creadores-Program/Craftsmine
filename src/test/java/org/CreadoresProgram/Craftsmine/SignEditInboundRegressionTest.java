@@ -43,7 +43,10 @@ class SignEditInboundRegressionTest {
      *  0x32 V0_15, 0x37 V0_16, 0x38 V1_0_0/V1_0_4/V1_1_0_EARLY, 0x39 V1_0_5; V1_1_0 es canonico). */
     private int legacyBlockEntityPid(LegacyProtocol src) {
         switch (src.getFamily()) {
-            case V0_14 -> {
+            case V0_11 -> {
+                return 0xAD;
+            }
+            case V0_12, V0_13, V0_14 -> {
                 return 0xBD;
             }
             case V0_15 -> {
@@ -147,8 +150,14 @@ class SignEditInboundRegressionTest {
     private byte[] buildLegacySignEditPacket(LegacyProtocol src, int x, int y, int z, String[] lines) {
         LegacyStream out = LegacyStream.writer(160);
         out.writeByte(legacyBlockEntityPid(src));
-        if (src.isBefore90()) {
-            // 0.14/0.15: 3xInt big-endian (PMMP Binary::readInt = unpack("N"))
+        if (src.getProtocol() == 27) {
+            // 0.11: x int32, y int8, z int32
+            out.writeIntBE(x);
+            out.writeByte(y);
+            out.writeIntBE(z);
+            out.writeBytes(buildSignNbtClassic(x, y, z, lines[0], lines[1], lines[2], lines[3]));
+        } else if (src.isBefore90()) {
+            // 0.12-0.15: 3xInt big-endian
             out.writeIntBE(x);
             out.writeIntBE(y);
             out.writeIntBE(z);

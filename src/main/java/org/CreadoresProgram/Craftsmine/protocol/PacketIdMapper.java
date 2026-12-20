@@ -38,7 +38,10 @@ public final class PacketIdMapper {
             V113_TO_LEGACY.put(family, fromV113);
         }
 
+        initV011();
         initV014();
+        initV012();
+        initV013();
         initV015();
         initV016();
         initV100();
@@ -64,6 +67,105 @@ public final class PacketIdMapper {
         map(family, 0x03, ProtocolInfo_v113.SERVER_TO_CLIENT_HANDSHAKE_PACKET);
         map(family, 0x04, ProtocolInfo_v113.CLIENT_TO_SERVER_HANDSHAKE_PACKET);
         map(family, 0x05, ProtocolInfo_v113.DISCONNECT_PACKET);
+    }
+
+    /**
+     * 0.11.0 (protocolo 27): tabla ProtocolInfo27 de Nukkit-MOT-Retro. Es una era distinta:
+     * IDs 0x82..0xb0, BatchPacket 0xb1, Transfer 0x1b y sin wrapper 0x8e.
+     */
+    private static void initV011() {
+        LegacyProtocol.Family f = LegacyProtocol.Family.V0_11;
+        map(f, 0x82, ProtocolInfo_v113.LOGIN_PACKET);
+        map(f, 0x83, ProtocolInfo_v113.PLAY_STATUS_PACKET);
+        map(f, 0x15, ProtocolInfo_v113.DISCONNECT_PACKET);
+        map(f, 0xB1, ProtocolInfo_v113.BATCH_PACKET);
+        map(f, 0x85, ProtocolInfo_v113.TEXT_PACKET);
+        map(f, 0x86, ProtocolInfo_v113.SET_TIME_PACKET);
+        map(f, 0x87, ProtocolInfo_v113.START_GAME_PACKET);
+        map(f, 0x88, ProtocolInfo_v113.ADD_PLAYER_PACKET);
+        map(f, 0x8A, ProtocolInfo_v113.ADD_ENTITY_PACKET);
+        map(f, 0x8B, ProtocolInfo_v113.REMOVE_ENTITY_PACKET);
+        map(f, 0x8C, ProtocolInfo_v113.ADD_ITEM_ENTITY_PACKET);
+        map(f, 0x8D, ProtocolInfo_v113.TAKE_ITEM_ENTITY_PACKET);
+        map(f, 0x8E, ProtocolInfo_v113.MOVE_ENTITY_PACKET);
+        map(f, 0x8F, ProtocolInfo_v113.MOVE_PLAYER_PACKET);
+        map(f, 0x90, ProtocolInfo_v113.REMOVE_BLOCK_PACKET);
+        map(f, 0x91, ProtocolInfo_v113.UPDATE_BLOCK_PACKET);
+        map(f, 0x92, ProtocolInfo_v113.ADD_PAINTING_PACKET);
+        map(f, 0x93, ProtocolInfo_v113.EXPLODE_PACKET);
+        map(f, 0x94, ProtocolInfo_v113.LEVEL_EVENT_PACKET);
+        map(f, 0x95, ProtocolInfo_v113.BLOCK_EVENT_PACKET);
+        map(f, 0x96, ProtocolInfo_v113.ENTITY_EVENT_PACKET);
+        map(f, 0x97, ProtocolInfo_v113.MOB_EFFECT_PACKET);
+        map(f, 0x98, ProtocolInfo_v113.MOB_EQUIPMENT_PACKET);
+        map(f, 0x99, ProtocolInfo_v113.MOB_ARMOR_EQUIPMENT_PACKET);
+        map(f, 0x9A, ProtocolInfo_v113.INTERACT_PACKET);
+        map(f, 0x9B, ProtocolInfo_v113.USE_ITEM_PACKET);
+        map(f, 0x9C, ProtocolInfo_v113.PLAYER_ACTION_PACKET);
+        map(f, 0x9D, ProtocolInfo_v113.HURT_ARMOR_PACKET);
+        map(f, 0x9E, ProtocolInfo_v113.SET_ENTITY_DATA_PACKET);
+        map(f, 0x9F, ProtocolInfo_v113.SET_ENTITY_MOTION_PACKET);
+        map(f, 0xA0, ProtocolInfo_v113.SET_ENTITY_LINK_PACKET);
+        map(f, 0xA1, ProtocolInfo_v113.SET_HEALTH_PACKET);
+        map(f, 0xA2, ProtocolInfo_v113.SET_SPAWN_POSITION_PACKET);
+        map(f, 0xA3, ProtocolInfo_v113.ANIMATE_PACKET);
+        map(f, 0xA4, ProtocolInfo_v113.RESPAWN_PACKET);
+        map(f, 0xA5, ProtocolInfo_v113.DROP_ITEM_PACKET);
+        map(f, 0xA6, ProtocolInfo_v113.CONTAINER_OPEN_PACKET);
+        map(f, 0xA7, ProtocolInfo_v113.CONTAINER_CLOSE_PACKET);
+        map(f, 0xA8, ProtocolInfo_v113.CONTAINER_SET_SLOT_PACKET);
+        map(f, 0xA9, ProtocolInfo_v113.CONTAINER_SET_DATA_PACKET);
+        map(f, 0xAA, ProtocolInfo_v113.CONTAINER_SET_CONTENT_PACKET);
+        map(f, 0xAC, ProtocolInfo_v113.ADVENTURE_SETTINGS_PACKET);
+        map(f, 0xAD, ProtocolInfo_v113.BLOCK_ENTITY_DATA_PACKET);
+        map(f, 0xAE, ProtocolInfo_v113.PLAYER_INPUT_PACKET);
+        map(f, 0xAF, ProtocolInfo_v113.FULL_CHUNK_DATA_PACKET);
+        map(f, 0xB0, ProtocolInfo_v113.SET_DIFFICULTY_PACKET);
+        map(f, 0x1B, ProtocolInfo_v113.TRANSFER_PACKET);
+    }
+
+    private static void initV012() {
+        LegacyProtocol.Family f = LegacyProtocol.Family.V0_12;
+        copyFrom(LegacyProtocol.Family.V0_14, f);
+        // 0.12.x no define PlayerInput/ChangeDimension/SetPlayerGameType/SpawnExperienceOrb.
+        unmap(f, 0xBE);
+        unmap(f, 0xC1);
+        unmap(f, 0xC2);
+        unmap(f, 0xC5);
+        // 0.12 se deriva de 0.13 en Nukkit-Retro: tampoco existen mapa ni radio de chunks.
+        unmap(f, 0xC6);
+        unmap(f, 0xC7);
+        unmap(f, 0xC8);
+        unmap(f, 0xC9);
+        unmap(f, 0xCA);
+        unmap(f, 0xCB);
+        map(f, 0x1B, ProtocolInfo_v113.TRANSFER_PACKET);
+    }
+
+    private static void initV013() {
+        LegacyProtocol.Family f = LegacyProtocol.Family.V0_13;
+        copyFrom(LegacyProtocol.Family.V0_14, f);
+        // 0.13.x no define mapas ni radio de chunks (se anaden en 0.14).
+        unmap(f, 0xC6);
+        unmap(f, 0xC7);
+        unmap(f, 0xC8);
+        unmap(f, 0xC9);
+        unmap(f, 0xCA);
+        unmap(f, 0xCB);
+    }
+
+    private static void copyFrom(LegacyProtocol.Family source, LegacyProtocol.Family target) {
+        System.arraycopy(LEGACY_TO_V113.get(source), 0, LEGACY_TO_V113.get(target), 0, 256);
+        System.arraycopy(V113_TO_LEGACY.get(source), 0, V113_TO_LEGACY.get(target), 0, 256);
+    }
+
+    private static void unmap(LegacyProtocol.Family family, int legacyId) {
+        int legacy = legacyId & 0xFF;
+        int canonical = LEGACY_TO_V113.get(family)[legacy];
+        LEGACY_TO_V113.get(family)[legacy] = UNMAPPED;
+        if (canonical != UNMAPPED) {
+            V113_TO_LEGACY.get(family)[canonical] = UNMAPPED;
+        }
     }
 
     private static void initV014() {
@@ -128,6 +230,7 @@ public final class PacketIdMapper {
         map(f, 0xC9, ProtocolInfo_v113.CHUNK_RADIUS_UPDATED_PACKET);
         map(f, 0xCA, ProtocolInfo_v113.ITEM_FRAME_DROP_ITEM_PACKET);
         map(f, 0xCB, ProtocolInfo_v113.REPLACE_ITEM_IN_SLOT_PACKET);
+        map(f, 0x1B, ProtocolInfo_v113.TRANSFER_PACKET);
     }
 
     private static void initV015() {

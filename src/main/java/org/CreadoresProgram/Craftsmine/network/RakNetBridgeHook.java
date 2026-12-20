@@ -32,7 +32,7 @@ public final class RakNetBridgeHook {
 
     private static final String ACCEPTOR_HOOK_NAME = "craftsmine-raknet-acceptor";
     private static final String PRE_INIT_HOOK_NAME = "craftsmine-pre-init";
-    private static final int[] LEGACY_SUPPORTED_RAK_VERSIONS_V6_V7 = new int[]{6, 7, 8, 9, 10, 11};
+    private static final int[] LEGACY_SUPPORTED_RAK_VERSIONS_V6_V7 = new int[]{5, 6, 7, 8, 9, 10, 11};
     private static final int[] LEGACY_SUPPORTED_RAK_VERSIONS = new int[]{7, 8, 9, 10, 11};
     private static final int[] DEFAULT_RAK_VERSIONS = new int[]{8, 9, 10, 11};
 

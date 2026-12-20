@@ -12,7 +12,7 @@ Originalmente concebido como um proxy independente (**Barrel CraftsMine**), o pr
 
 ### Créditos e Referências Técnicas
 * **Desenvolvimento e Arquitetura:** Creadores Program (Trollhunters501) com assistência em engenharia de protocolos e depuração do **Google Gemini** e **Google AI Studio**, além de assistência em análise de código, patches cirúrgicos e compilação da **[Z.ai](https://z.ai/)**.
-* **Engenharia Reversa e Referência de Protocolo:** Baseado na estrutura de pacotes, NBT, inventários e mapeamentos de rede do **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** (MCPE `0.14.x`), **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)** e **[MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)**, sobre o núcleo do **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** (Protocolo `113`).
+* **Engenharia Reversa e Referência de Protocolo:** Baseado na estrutura de pacotes, NBT, inventários e mapeamentos de rede do **[Nukkit-MOT-Retro](https://github.com/iOSArchiveMC/Nukkit-MOT-Retro)** (MCPE `0.11.x`–modern), **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** (MCPE `0.14.x`), **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)** e **[MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)**, sobre o núcleo do **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** (Protocolo `113`).
 
 ---
 

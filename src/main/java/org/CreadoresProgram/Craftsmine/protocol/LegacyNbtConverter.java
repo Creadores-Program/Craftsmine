@@ -22,6 +22,10 @@ public final class LegacyNbtConverter {
 
     private static final int MAX_DEPTH = 48;
 
+    private static final Set<String> SUPPORTED_TILES_011 = Set.of(
+            "Chest", "Sign", "Furnace"
+    );
+
     private static final Set<String> SUPPORTED_TILES_PRE_80 = Set.of(
             "Chest", "Sign", "Furnace", "MobSpawner", "FlowerPot",
             "BrewingStand", "EnchantTable", "Cauldron", "Hopper",
@@ -183,8 +187,36 @@ public final class LegacyNbtConverter {
         if (tileId == null || tileId.isEmpty()) {
             return null;
         }
+        if (dst.getProtocol() == 27) {
+            // 0.11 usa un NBT minimo: id, x, y, z + Items/Text1-4/BurnTime.
+            // Se descartan tags modernos (Findable, isMovable, etc.) que el cliente de era
+            // puede no tolerar; los cofres/hornos se envian vacios para evitar items modernos.
+            CompoundTag clean11 = new CompoundTag();
+            clean11.putString("id", tileId);
+            clean11.putInt("x", source.getInt("x"));
+            clean11.putInt("y", source.getInt("y"));
+            clean11.putInt("z", source.getInt("z"));
+            if ("Chest".equals(tileId) || "Furnace".equals(tileId)) {
+                clean11.putList(new ListTag<CompoundTag>("Items"));
+            }
+            if ("Furnace".equals(tileId)) {
+                clean11.putShort("BurnTime", (short) 0);
+                clean11.putShort("CookTime", (short) 0);
+            }
+            if ("Sign".equals(tileId)) {
+                clean11.putString("Text1", "");
+                clean11.putString("Text2", "");
+                clean11.putString("Text3", "");
+                clean11.putString("Text4", "");
+            }
+            return clean11;
+        }
 
-        if (dst.isBefore80()) {
+        if (dst.getProtocol() == 27) {
+            if (!SUPPORTED_TILES_011.contains(tileId)) {
+                return null;
+            }
+        } else if (dst.isBefore80()) {
             if (!SUPPORTED_TILES_PRE_80.contains(tileId)) {
                 return null;
             }

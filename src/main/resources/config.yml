@@ -1,5 +1,5 @@
 # ==============================================================================
-# CraftsmineNKM - Nukkit-MOT Legacy Multiversion Bridge (Protocol 41 -> 113)
+# CraftsmineNKM - Nukkit-MOT Legacy Multiversion Bridge (Protocol 27 -> 113)
 # ==============================================================================
 
 # Enables or disables real-time Debug mode for detailed monitoring of packets,
@@ -18,12 +18,13 @@ debug: false
 language: "en"
 
 protocols:
-  # Minimum allowed protocol (41 = MCPE 0.14.0 beta, 70 = 0.14.3, 80 = 0.15.0 alpha)
-  min-protocol: 41
+  # Minimum allowed protocol (27 = MCPE 0.11.0, 28/34 = 0.12.x, 37-39 = 0.13.x,
+  # 41-70 = 0.14.x, 80 = 0.15.0 alpha)
+  min-protocol: 27
   # Maximum bridge protocol handled by CraftsmineNKM (113 = MCPE 1.1.0-1.1.7)
   # Protocols with a value of 114 or higher pass straight through Nukkit-MOT's Multiversion core.
   max-protocol: 113
-  # Enables RakNet Protocol 6 in RakNetInterface to accept 0.14.0 - 0.14.3 clients
+  # Enables RakNet Protocol 5/6 in RakNetInterface to accept 0.11.0 - 0.14.3 clients
   enable-raknet-v6: true
   # Enables RakNet Protocol 7 in RakNetInterface to accept 0.15.0 - 0.15.10 clients
   enable-raknet-v7: true

@@ -17,6 +17,7 @@ Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nuk
   - [Русский](./%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B8%D0%B9/%D0%9F%D0%A0%D0%9E%D0%A7%D0%A2%D0%98%20%D0%9C%D0%95%D0%9D%D0%AF.md)
 
 # Credits/Créditos
+- **[Nukkit-MOT-Retro](https://github.com/iOSArchiveMC/Nukkit-MOT-Retro)** — Referencia de protocolos MCPE 0.11.x+ / MCPE 0.11.x+ protocol reference
 - [Dr1xyDev/MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x) — Referencia de protocolos y compatibilidad MCPE / MCPE protocol & compatibility reference
 - [Google IA Studio](https://aistudio.google.com/apps) — Entorno de experimentación y pruebas / Experimentation & testing environment
 - **[Google Gemini](https://gemini.google.com/)** — Asistencia en ingeniería de protocolos y depuración / Protocol engineering & debugging assistance

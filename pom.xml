@@ -9,7 +9,7 @@
     <packaging>jar</packaging>
 
     <name>CraftsmineNKM</name>
-    <description>Multiversion protocol bridge plugin for Nukkit-MOT adding MCPE 0.15.0 (Protocol 80) through 1.1.0 (Protocol 113) support with real-time debug logging.</description>
+    <description>Multiversion protocol bridge plugin for Nukkit-MOT adding MCPE 0.11.0 (Protocol 27) through 1.1.0 (Protocol 113) support with real-time debug logging.</description>
 
     <properties>
         <java.version>17</java.version>

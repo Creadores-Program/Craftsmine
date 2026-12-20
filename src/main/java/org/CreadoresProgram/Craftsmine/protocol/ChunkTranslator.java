@@ -26,6 +26,26 @@ public final class ChunkTranslator {
         if (target.isBefore90()) {
             out.writeIntBE(chunkX);
             out.writeIntBE(chunkZ);
+            // 0.11.0 no incluye el byte de orden; se anade desde 0.12.1.
+            if (target.getProtocol() == 27) {
+                // 0.11 (PocketMine 0.11 LevelProvider::ORDER_ZXY): columnas XZY, sin byte de
+                // orden y SIN el int de extraData antes de los tiles. convertV113ChunkDataToPre92
+                // genera columnas + intLE(0) + tiles; se elimina ese int.
+                byte[] full = convertV113ChunkDataToPre92(chunkData, target);
+                int extraOffset = 32768 + 16384 * 3 + 256 + 1024;
+                byte[] converted = new byte[extraOffset];
+                System.arraycopy(full, 0, converted, 0, extraOffset);
+                out.writeByteArray(target, converted);
+                return out.toByteArray();
+            }
+            if (target.getProtocol() < 40) {
+                // 0.12/0.13 (Nukkit ORDER_LAYERED): secciones YZX + byte de orden 1.
+                byte[] converted = convertV113ChunkDataToLayered(chunkData, target);
+                out.writeByte(1);
+                out.writeByteArray(target, converted);
+                return out.toByteArray();
+            }
+            // 0.14/0.15: layout de columnas historico de Craftsmine.
             out.writeByte(0); // ORDER_COLUMNS
             byte[] converted = convertV113ChunkDataToPre92(chunkData, target);
             out.writeByteArray(target, converted);
@@ -56,6 +76,122 @@ public final class ChunkTranslator {
      * al formato plano de columnas de 128 bloques + heightmap + biomas ARGB + extraData + tile entities
      * realizando downgrade de bloques/metadatos y conversion NBT para 0.15.x/0.16.x.
      */
+    /**
+     * Convierte el chunk v113 (subchunks XZY) al layout ORDER_LAYERED de 0.13.x:
+     * 8 secciones YZX de bloques, datos, skylight y blocklight, heightmap, biomas ARGB,
+     * extra data y block entities. Equivale a Nukkit-MOT-Retro Level#buildLegacyChunkPayload.
+     */
+    private static byte[] convertV113ChunkDataToLayered(byte[] v113ChunkData, LegacyProtocol target) {
+        LegacyStream in = LegacyStream.reader(v113ChunkData);
+        byte[][] blockIds = new byte[8][4096];
+        byte[][] blockData = new byte[8][2048];
+        byte[][] skyLight = new byte[8][2048];
+        byte[][] blockLight = new byte[8][2048];
+        for (byte[] section : skyLight) {
+            java.util.Arrays.fill(section, (byte) 0xFF);
+        }
+
+        int subChunkCount = in.remaining() > 0 ? in.readByte() : 0;
+        for (int s = 0; s < subChunkCount && s < 8; s++) {
+            if (in.remaining() < 1) {
+                break;
+            }
+            int version = in.readByte();
+            if (version != 0 && in.remaining() < 10240) {
+                break;
+            }
+            if (in.remaining() < 10240) {
+                break;
+            }
+            byte[] subIds = in.readBytes(4096);
+            byte[] subData = in.readBytes(2048);
+            byte[] subSky = in.readBytes(2048);
+            byte[] subBlock = in.readBytes(2048);
+            patchSubChunkBlocks(subIds, subData, target);
+
+            for (int x = 0; x < 16; x++) {
+                for (int z = 0; z < 16; z++) {
+                    int modernBlockBase = (x << 8) | (z << 4);
+                    int modernNibbleBase = (x << 7) | (z << 3);
+                    for (int y = 0; y < 16; y++) {
+                        int legacyBlockIndex = (y << 8) | (z << 4) | x;
+                        blockIds[s][legacyBlockIndex] = subIds[modernBlockBase + y];
+
+                        int modernNibbleIndex = modernNibbleBase | (y >> 1);
+                        int legacyNibbleIndex = (y << 7) | (z << 3) | (x >> 1);
+                        boolean modernUpper = (y & 1) != 0;
+                        boolean legacyUpper = (x & 1) != 0;
+                        setLegacyNibble(blockData[s], legacyNibbleIndex,
+                                getLegacyNibble(subData, modernNibbleIndex, modernUpper), legacyUpper);
+                        setLegacyNibble(skyLight[s], legacyNibbleIndex,
+                                getLegacyNibble(subSky, modernNibbleIndex, modernUpper), legacyUpper);
+                        setLegacyNibble(blockLight[s], legacyNibbleIndex,
+                                getLegacyNibble(subBlock, modernNibbleIndex, modernUpper), legacyUpper);
+                    }
+                }
+            }
+        }
+
+        byte[] heightMap = new byte[256];
+        if (in.remaining() >= 512) {
+            for (int i = 0; i < 256; i++) {
+                heightMap[i] = (byte) Math.min(127, in.readByte() & 0xFF);
+            }
+            in.readBytes(256); // PAD_256
+        }
+        byte[] biomeIds = in.remaining() >= 256 ? in.readBytes(256) : new byte[256];
+
+        if (in.remaining() >= 1) {
+            int borderCount = in.readByte();
+            for (int i = 0; i < borderCount && in.remaining() > 0; i++) {
+                in.readByte();
+            }
+        }
+
+        int extraCount = in.remaining() > 0 ? in.readVarInt() : 0;
+        int[][] extras = new int[Math.max(0, extraCount)][2];
+        for (int i = 0; i < extraCount && in.remaining() >= 6; i++) {
+            extras[i][0] = in.readVarInt();
+            extras[i][1] = in.readShortLE();
+        }
+        byte[] convertedTiles = LegacyNbtConverter.convertChunkTileEntities(in.readRemaining(), target);
+
+        LegacyStream out = LegacyStream.writer(COLUMN_BLOCK_BYTES + COLUMN_NIBBLE_BYTES * 3 + 256 + 1024 + 4 + convertedTiles.length);
+        for (int s = 0; s < 8; s++) {
+            out.writeBytes(blockIds[s]);
+        }
+        for (int s = 0; s < 8; s++) {
+            out.writeBytes(blockData[s]);
+        }
+        for (int s = 0; s < 8; s++) {
+            out.writeBytes(skyLight[s]);
+        }
+        for (int s = 0; s < 8; s++) {
+            out.writeBytes(blockLight[s]);
+        }
+        out.writeBytes(heightMap);
+        for (int i = 0; i < 256; i++) {
+            out.writeIntBE(biomeIdToArgb(sanitizeBiomeId(biomeIds[i] & 0xFF, target)));
+        }
+        out.writeIntLE(extras.length);
+        for (int[] extra : extras) {
+            out.writeIntLE(extra[0]);
+            out.writeShortLE(extra[1]);
+        }
+        // tiles omitidos para 0.11-0.13 (formato aun no validado)
+        return out.toByteArray();
+    }
+
+    private static int getLegacyNibble(byte[] data, int index, boolean upper) {
+        return (data[index] >> (upper ? 4 : 0)) & 0x0F;
+    }
+
+    private static void setLegacyNibble(byte[] data, int index, int value, boolean upper) {
+        int shift = upper ? 4 : 0;
+        int mask = 0x0F << shift;
+        data[index] = (byte) ((data[index] & ~mask) | ((value & 0x0F) << shift));
+    }
+
     public static byte[] convertV113ChunkDataToPre92(byte[] v113ChunkData, LegacyProtocol target) {
         LegacyStream in = LegacyStream.reader(v113ChunkData);
         byte[] blockIds = new byte[COLUMN_BLOCK_BYTES];

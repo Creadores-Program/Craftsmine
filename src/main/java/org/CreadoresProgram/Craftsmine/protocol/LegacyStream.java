@@ -254,6 +254,17 @@ public final class LegacyStream {
             return LegacySlot.AIR;
         }
         int slotStartPos = inPos;
+        if (protocol.getProtocol() == 27) {
+            // 0.11.0 (Nukkit-MOT-Retro putSlot_old): short id + byte count + short meta,
+            // sin NBT. El slot vacio ocupa tambien 5 bytes (short 0 + byte 0 + short 0).
+            int id = (short) readShortBE();
+            int count = readByte();
+            int meta = (short) readShortBE();
+            if (id <= 0) {
+                return LegacySlot.AIR;
+            }
+            return new LegacySlot(id, meta, count, new byte[0], new String[0], new String[0]);
+        }
         int id = protocol.isBefore90() ? (short) readShortBE() : readVarInt();
         if (protocol.isBefore90() ? id <= 0 : id == 0) {
             return LegacySlot.AIR;
@@ -271,7 +282,8 @@ public final class LegacyStream {
                 meta = -1;
             }
         }
-        int nbtLen = readShortLE();
+        // 0.11.x-0.13.2 usan short big-endian para la longitud NBT; 0.14+ usa LShort.
+        int nbtLen = protocol.getProtocol() <= 39 ? readShortBE() : readShortLE();
         byte[] nbt = new byte[0];
         if (nbtLen == 0xFFFF) {
             // Formato network (0xFFFF + byte version + NetworkLittleEndianNBT): convertir a LittleEndianNBT
@@ -502,6 +514,19 @@ public final class LegacyStream {
     }
 
     public void writeSlot(LegacyProtocol protocol, LegacySlot slot) {
+        if (protocol.getProtocol() == 27) {
+            // 0.11.0: short id + byte count + short meta; sin NBT. Vacio = 5 bytes.
+            if (slot == null || slot.id() <= 0) {
+                writeShortBE(0);
+                writeByte(0);
+                writeShortBE(0);
+                return;
+            }
+            writeShortBE(slot.id());
+            writeByte(slot.count());
+            writeShortBE(slot.meta());
+            return;
+        }
         if (slot == null || slot.id() <= 0) {
             if (protocol.isBefore90()) {
                 writeShortBE(0);
@@ -550,7 +575,14 @@ public final class LegacyStream {
             // practica: los mapas de la lista creativa de la era viajan sin map_uuid.
             nbt = LegacyNbtConverter.ensureMapUuidStringTag(nbt);
         }
-        if (nbt != null && nbt.length > 0) {
+        if (protocol.getProtocol() <= 39) {
+            if (nbt != null && nbt.length > 0) {
+                writeShortBE(nbt.length);
+                writeBytes(nbt);
+            } else {
+                writeShortBE(0);
+            }
+        } else if (nbt != null && nbt.length > 0) {
             writeShortLE(nbt.length);
             writeBytes(nbt);
         } else {
