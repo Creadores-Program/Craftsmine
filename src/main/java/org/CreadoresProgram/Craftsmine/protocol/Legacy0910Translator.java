@@ -1059,7 +1059,7 @@ public final class Legacy0910Translator {
             if (s >= 8) {
                 continue; // 0.9 solo tiene 128 bloques de altura
             }
-            patchBlocks(subIds, subData, target);
+            patchBlocks(subIds, subData, LegacyProtocol.PROTOCOL_27);
 
             int yBase = s << 4;
             for (int x = 0; x < 16; x++) {
@@ -1092,7 +1092,8 @@ public final class Legacy0910Translator {
         out.writeBytes(blockLight);
         out.writeBytes(heightMap);
         for (int i = 0; i < 256; i++) {
-            out.writeIntBE(biomeColor(biomeIds[i] & 0xFF));
+            // Patron exacto de NostalgiaCore para chunks generados (ARGB little-endian).
+            out.writeBytes(new byte[]{0x00, (byte) 0x85, (byte) 0xB2, 0x4A});
         }
         return deflate(out.toByteArray());
     }
