@@ -17,6 +17,7 @@ import org.CreadoresProgram.Craftsmine.network.SessionProtocolRegistry.LegacySes
 import org.CreadoresProgram.Craftsmine.protocol.BatchCodec;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyContentMapper;
 import org.CreadoresProgram.Craftsmine.protocol.PacketIdMapper;
+import org.CreadoresProgram.Craftsmine.protocol.Legacy0910Translator;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyProtocol;
 import org.CreadoresProgram.Craftsmine.protocol.LegacyStream;
 import org.CreadoresProgram.Craftsmine.protocol.PacketTranslator;
@@ -84,13 +85,53 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
 
         int readerIdx = content.readerIndex();
         int firstByte = content.getUnsignedByte(readerIdx);
-        if (firstByte != 0xfe && firstByte != 0x8e) {
+        // 0.9/0.10: handshake previo al LoginPacket (ClientConnect 0x09 -> ServerHandshake 0x10,
+        // ClientHandshake 0x13). Nukkit-MOT no conoce estos paquetes, asi que el bridge responde.
+        if (state == null && firstByte == 0x09 && content.readableBytes() >= 18) {
+            byte[] body = new byte[content.readableBytes()];
+            content.getBytes(readerIdx, body);
+            int serverPort = 19132;
+            try {
+                if (cn.nukkit.Server.getInstance() != null) {
+                    serverPort = cn.nukkit.Server.getInstance().getPort();
+                }
+            } catch (Throwable ignored) {
+            }
+            byte[] reply = Legacy0910Translator.buildServerHandshake(body, serverPort);
+            ByteBuf replyBuf = ctx.alloc().buffer(reply.length);
+            replyBuf.writeBytes(reply);
+            ReferenceCountUtil.release(rakMsg);
+            ctx.writeAndFlush(replyBuf);
+            return;
+        }
+        if (state == null && firstByte == 0x13) {
+            ReferenceCountUtil.release(rakMsg);
+            return;
+        }
+        // 0x8e solo es wrapper desde 0.14.0 (protocolo 45). En 0.11.x es el id de
+        // MoveEntity, y en 0.12/0.13 no se usa.
+        boolean framed = firstByte == 0xfe
+                || (firstByte == 0x8e && (state == null || state.getProtocol().usesWrapper8e()));
+        // 0.11.x-0.13.x no llevan wrapper 0x8e: el primer byte ya es el id de paquete
+        // (login 0x82/0x8f, BatchPacket 0x92/0xb1) o, una vez registrada la sesion, el pid
+        // de cualquier paquete de la era.
+        boolean rawLegacyFrame = !framed && (state != null
+                || firstByte == 0x8F || firstByte == 0x82
+                || firstByte == 0x09 || firstByte == 0x13
+                || firstByte == 0x92 || firstByte == 0xB1);
+        if (!framed && !rawLegacyFrame) {
             ctx.fireChannelRead(msg);
             return;
         }
 
-        byte[] body = new byte[content.readableBytes() - 1];
-        content.getBytes(readerIdx + 1, body);
+        byte[] body;
+        if (framed) {
+            body = new byte[content.readableBytes() - 1];
+            content.getBytes(readerIdx + 1, body);
+        } else {
+            body = new byte[content.readableBytes()];
+            content.getBytes(readerIdx, body);
+        }
         if (body.length == 0) {
             if (state != null || rakNetVersion <= 7) {
                 ReferenceCountUtil.release(rakMsg);
@@ -125,7 +166,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 List<byte[]> normalizedSubs = new ArrayList<>(subPackets.size());
 
                 for (byte[] sub : subPackets) {
-                    if (sub.length > 0 && ((sub[0] & 0xFF) == 0x01 || (sub[0] & 0xFF) == 0x8f)) {
+                    if (sub.length > 0 && ((sub[0] & 0xFF) == 0x01
+                            || (sub[0] & 0xFF) == 0x8f
+                            || (sub[0] & 0xFF) == 0x82)) {
                         LoginSniffResult sniff = PacketTranslator.tryNormalizeLogin(
                                 sub, config.getMinProtocol(), config.getMaxProtocol()
                         );
@@ -137,6 +180,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                                     sniff.rawProtocol(),
                                     sniff.username()
                             );
+                            state.setClientId(sniff.clientId());
+                            state.setSkinData(sniff.skinData());
+                            state.setSlimSkin(sniff.slim());
                             metrics.onLegacySessionOpened();
                             LegacyProtocol lp = state.getProtocol();
                             logger.info(
@@ -195,7 +241,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                         canonicalSubs.add(sub);
                     } else if (sub.length > 0) {
                         try {
-                            InboundResult res = PacketTranslator.translateInbound(sub, state.getProtocol(), state);
+                            InboundResult res = state.getProtocol().isV09Family()
+                                    ? Legacy0910Translator.translateInbound(sub, state.getProtocol(), state)
+                                    : PacketTranslator.translateInbound(sub, state.getProtocol(), state);
                             if (!res.suppress() && res.canonicalPacket() != null) {
                                 canonicalSubs.add(res.canonicalPacket());
                             }
@@ -220,6 +268,12 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
 
             // Sesion legada ya identificada
             LegacyProtocol sourceProto = state.getProtocol();
+            if (sourceProto.getProtocol() >= 28 && sourceProto.getProtocol() < 37
+                    && (body[0] & 0xFF) == 0x92) {
+                state.setLegacy012LengthPrefixed(
+                        BatchCodec.detectLegacy012LengthPrefixed(body, config.getMaxBatchBytes())
+                );
+            }
             List<byte[]> rawSubs = BatchCodec.decodeRakNetBatchBody(
                     body, rakNetVersion, sourceProto, config.getMaxBatchBytes()
             );
@@ -251,7 +305,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                     // El movimiento del jugador sigue intacto por translateInbound (0x13) y se ANADE
                     // el 0x12 derivado del vehiculo rastreado (LegacySessionState.vehicleEntityId,
                     // aprendido del SetEntityLinkPacket saliente en SetEntityLinkOutbound).
-                    InboundResult translated = PacketTranslator.translateInbound(rawSub, sourceProto, state);
+                    InboundResult translated = sourceProto.isV09Family()
+                            ? Legacy0910Translator.translateInbound(rawSub, sourceProto, state)
+                            : PacketTranslator.translateInbound(rawSub, sourceProto, state);
                     if (translated.suppress() || translated.canonicalPacket() == null) {
                         metrics.recordDroppedPacket();
                         if (!config.isSuppressUnknownPackets()) {
@@ -346,6 +402,26 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 }
                 int v113Pid = v113Sub[0] & 0xFF;
                 try {
+                    // 0.9/0.10 no entienden ResourcePacks: drop + respuesta sintetica para que
+                    // Nukkit-MOT salga de la fase RESOURCE_PACK (antes se quedaba esperando).
+                    if (targetProto.isV09Family() && config.isAutoBypassResourcePacks015()) {
+                        if (v113Pid == (ProtocolInfo_v113.RESOURCE_PACKS_INFO_PACKET & 0xFF)) {
+                            needSyntheticRpComplete = true;
+                            continue;
+                        }
+                        if (v113Pid == (ProtocolInfo_v113.RESOURCE_PACK_STACK_PACKET & 0xFF)) {
+                            continue;
+                        }
+                    }
+                    // TODO(0.11): full CraftingData/CraftingEvent format (0.12/0.13 ya se traducen:
+                    // su layout es el de bedwarsa/PocketMine 1.5 y el cliente 0.12 necesita
+                    // el paquete completo con cleanRecipes al final).
+                    if (targetProto.getProtocol() < 28 && (v113Pid == 0x35 || v113Pid == 0x36)) {
+                        logger.debug(Category.DROP, String.format(
+                                "DROP crafting legacy [%s | p%d] v113 pid=0x%02x",
+                                state.getUsername(), targetProto.getProtocol(), v113Pid));
+                        continue;
+                    }
                     // 0x6a es el comodin del pool 113 (Nukkit-MOT DataPacket.java:58-68): en la mesa de
                     // encantamientos lleva el PlayerEnchantOptionsPacket con las opciones que el cliente
                     // 0.14.x-0.15.x (41-84, misma UI de era) debe recibir como entrada ENTRY_ENCHANT_LIST=4
@@ -362,7 +438,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                     // solo no adjunta al jinete en esa era). Mismo patron de intercepcion que el 0x6a,
                     // dejando intacto el despacho general de 90-112 (ids byte-preservados).
                     OutboundResult translated;
-                    if (v113Pid == 0x6a) {
+                    if (targetProto.isV09Family()) {
+                        translated = Legacy0910Translator.translateOutbound(v113Sub, targetProto, state);
+                    } else if (v113Pid == 0x6a) {
                         translated = LegacyContentMapper.translateEnchantOptionsOutbound(v113Sub, targetProto);
                     } else if (v113Pid == 0x29 && targetProto.isBefore90()) {
                         translated = SetEntityLinkOutbound.translate(v113Sub, targetProto, state);
@@ -434,7 +512,23 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                                 );
                             }
                         }
+                        // 0.11-0.13: Nukkit-MOT envia inventario/metadata/PlayerList ANTES de
+                        // StartGame. Esos clientes se quedan en la pantalla de carga si reciben
+                        // esos paquetes antes del StartGame; se retienen y se envian justo despues.
+                        if (defersPreStart(targetProto) && !state.isStartGameSent()) {
+                            if (v113Pid == (ProtocolInfo_v113.START_GAME_PACKET & 0xFF)) {
+                                // se envia en orden y luego se vacia la cola
+                            } else if (isPreStartDeferred(v113Pid)) {
+                                state.addPendingPreStartPacket(legacyPacketBytes);
+                                continue;
+                            }
+                        }
                         legacySubs.add(legacyPacketBytes);
+                        if (v113Pid == (ProtocolInfo_v113.START_GAME_PACKET & 0xFF)
+                                && defersPreStart(targetProto) && !state.isStartGameSent()) {
+                            state.setStartGameSent(true);
+                            legacySubs.addAll(state.drainPendingPreStartPackets());
+                        }
                     }
                 } catch (RuntimeException subEx) {
                     metrics.recordDroppedPacket();
@@ -456,15 +550,51 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 return;
             }
 
+            // 0.11-0.13 (RakNet v5/v6/v7): enviar cada paquete como frame independiente.
+            // Nukkit-Retro hace lo mismo (RakNetPlayerSession.sendPacket escribe el buffer
+            // crudo para <=0.13.2). Un BatchPacket con varias chunks de 83KB hace que esos
+            // clientes dejen de responder; paquete por paquete si procesan el mundo.
+            if (targetProto.getProtocol() < 40) {
+                metrics.recordOutboundTranslated(System.nanoTime() - startNanos);
+                ReferenceCountUtil.release(buf);
+                int chunkPid = PacketIdMapper.toLegacy(targetProto, ProtocolInfo_v113.FULL_CHUNK_DATA_PACKET & 0xFF);
+                for (int i = 0; i < legacySubs.size(); i++) {
+                    byte[] packet = legacySubs.get(i);
+                    if (packet == null || packet.length == 0) {
+                        continue;
+                    }
+                    // 0.11/0.12/0.13 esperan el chunk dentro de un BatchPacket comprimido
+                    // (PocketMine 1.5): 83 KB de columnas en un frame RakNet crudo desborda
+                    // el parser del cliente de era y lo cierra al entrar al mundo.
+                    if (targetProto.getProtocol() >= 27
+                            && chunkPid != PacketIdMapper.UNMAPPED
+                            && (packet[0] & 0xFF) == chunkPid) {
+                        packet = BatchCodec.encodeRakNetBatchBody(
+                                targetProto, java.util.List.of(packet),
+                                config.getCompressionLevel(), state.isLegacy012LengthPrefixed()
+                        );
+                    }
+                    ByteBuf outBuf = ctx.alloc().buffer(packet.length);
+                    outBuf.writeBytes(packet);
+                    if (i == legacySubs.size() - 1) {
+                        ctx.write(outBuf, promise);
+                    } else {
+                        ctx.write(outBuf);
+                    }
+                }
+                return;
+            }
+
             // 0.14.x (41-70): el cliente ignora un PlayStatusPacket (0x90) agrupado dentro de un
             // 0x92 (BatchPacket) comprimido y se queda atascado en "Localizando servidor", pero
             // crashea si el resto del lote (chunks y demas) viaja sin comprimir. El 0x90 sale
             // primero y crudo como frame RakNet propio (0x8e + sub-paquete) y el resto se envia
             // inmediatamente despues en su 0x92 comprimido normal. No afecta a 80-112.
-            if (targetProto.isBefore80() && legacySubs.size() > 1) {
-                int playStatusIdx = indexOfPlayStatus014(legacySubs);
+            if (targetProto.isBefore80() && !targetProto.isV09Family() && legacySubs.size() > 1) {
+                int playStatusIdx = indexOfPlayStatus(legacySubs,
+                        targetProto.getProtocol() < 28 ? 0x83 : PLAY_STATUS_PID_014);
                 if (playStatusIdx >= 0) {
-                    boolean needsWrapper = targetProto.getProtocol() >= 45; // wrapper 0x8e desde 0.14.0 (45)
+                    boolean needsWrapper = targetProto.usesWrapper8e(); // wrapper 0x8e desde 0.14.0 (45)
                     byte[] playStatus = legacySubs.get(playStatusIdx);
                     List<byte[]> restSubs = restWithoutPlayStatus(legacySubs, playStatusIdx);
 
@@ -477,7 +607,8 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
 
                     // Frame 2: resto del lote comprimido en 0x92 (BatchPacket)
                     byte[] restBody = BatchCodec.encodeRakNetBatchBody(
-                            targetProto, restSubs, config.getCompressionLevel()
+                            targetProto, restSubs, config.getCompressionLevel(),
+                            state.isLegacy012LengthPrefixed()
                     );
                     ByteBuf restBuf = ctx.alloc().buffer((needsWrapper ? 1 : 0) + restBody.length);
                     if (needsWrapper) {
@@ -502,11 +633,12 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             }
 
             byte[] legacyBatchBody = BatchCodec.encodeRakNetBatchBody(
-                    targetProto, legacySubs, config.getCompressionLevel()
+                    targetProto, legacySubs, config.getCompressionLevel(),
+                    state.isLegacy012LengthPrefixed()
             );
             ByteBuf outBuf = ctx.alloc().buffer(1 + legacyBatchBody.length);
             if (targetProto.isBefore80()) {
-                if (targetProto.getProtocol() >= 45) {
+                if (targetProto.usesWrapper8e()) {
                     outBuf.writeByte(0x8e);
                 }
             }else{
@@ -578,9 +710,9 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
      *     90-112 sin cambios (NO VERIFICADO).
      *   - state != null con vehiculo rastreado (vehicleEntityId &gt; 0) y jugador identificado
      *     (playerEntityId &gt; 0, fijado por translateStartGameOutbound).
-     *   - Wrapper 0x8e de 0.14.x consumido igual que en translateInbound (Network.java:218-227
-     *     de Nukkit-Retro): legacyPid = rawSub[1] y payload desde offset 2; en 0.15 sin wrapper,
-     *     legacyPid = rawSub[0] y payload desde offset 1.
+     *   - Wrapper 0x8e consumido solo en 45+ (usesWrapper8e), igual que translateInbound
+     *     (Network.java:218-227 de Nukkit-Retro): legacyPid = rawSub[1] y payload desde offset 2.
+     *     En 0.11.x 0x8e es MoveEntityAbsolute; 0.12/0.13 y 0.15 no usan wrapper.
      *   - El pid mapea a MovePlayerPacket canonico (0x13) via PacketIdMapper.toV113.
      *   - Payload legible completo (eid long BE + xyz + yaw/headYaw/pitch = 32B), el mismo minimo
      *     que exige translateMovePlayerInbound014Result.
@@ -600,8 +732,10 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
             return false;
         }
         try {
+            // 0x8e solo es wrapper desde 0.14.0 (45): en 0.11 es MoveEntity y 0.12/0.13
+            // no lo usan. Aplicar el strip solo a la familia 0.14+.
             int pidOffset = 1;
-            if (source.isBefore80() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
+            if (source.usesWrapper8e() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
                 pidOffset = 2;
             }
             if (rawSub.length < pidOffset) {
@@ -660,7 +794,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
      */
     public static byte[] buildLegacyVehicleMoveAbsoluteInbound(byte[] rawSub, LegacyProtocol source, LegacySessionState state) {
         int pidOffset = 1;
-        if (source.isBefore80() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
+        if (source.usesWrapper8e() && (rawSub[0] & 0xFF) == 0x8e && rawSub.length >= 2) {
             pidOffset = 2;
         }
         LegacyStream in = LegacyStream.reader(rawSub, pidOffset, rawSub.length - pidOffset);
@@ -730,15 +864,27 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
         });
     }
 
-    /**
-     * Localiza el primer PlayStatusPacket (0x90) de un lote saliente 0.14.x (< 80).
-     *
-     * @return indice del primer 0x90 en la lista, o -1 si el lote no contiene ninguno.
-     */
+    private static boolean defersPreStart(LegacyProtocol target) {
+        int p = target.getProtocol();
+        return p >= 17 && p <= 39;
+    }
+
+    private static boolean isPreStartDeferred(int v113Pid) {
+        return v113Pid == 0x27 // SetEntityData
+                || v113Pid == 0x32 // ContainerSetSlot
+                || v113Pid == 0x1F // MobEquipment
+                || v113Pid == 0x1E // UpdateAttributes
+                || v113Pid == 0x3F; // PlayerList
+    }
+
     public static int indexOfPlayStatus014(List<byte[]> subPackets) {
+        return indexOfPlayStatus(subPackets, PLAY_STATUS_PID_014);
+    }
+
+    private static int indexOfPlayStatus(List<byte[]> subPackets, int playStatusPid) {
         for (int i = 0; i < subPackets.size(); i++) {
             byte[] pk = subPackets.get(i);
-            if (pk != null && pk.length > 0 && (pk[0] & 0xFF) == PLAY_STATUS_PID_014) {
+            if (pk != null && pk.length > 0 && (pk[0] & 0xFF) == playStatusPid) {
                 return i;
             }
         }

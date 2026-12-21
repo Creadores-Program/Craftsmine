@@ -2,7 +2,7 @@
 
 > *Formerly known as **Barrel CraftsMine***
 
-Native protocol translation plugin for **Nukkit-MOT** that extends server compatibility from **Protocol 113 (MCPE 1.1.0)** down to **Protocol 41 (MCPE 0.14.0)** (`41–70` for `0.14.x` and `80–112` for `0.15.x–1.1.0`), allowing classic Minecraft Pocket Edition clients to play alongside modern versions without external proxies and with zero overhead for native clients (`>= 1.1.0`).
+Native protocol translation plugin for **Nukkit-MOT** that extends server compatibility from **Protocol 113 (MCPE 1.1.0)** down to **Protocol 27 (MCPE 0.11.0)** (`27` for `0.11.0`, `28–34` for `0.12.x`, `37–39` for `0.13.x`, `41–70` for `0.14.x` and `80–112` for `0.15.x–1.1.0`), allowing classic Minecraft Pocket Edition clients to play alongside modern versions without external proxies and with zero overhead for native clients (`>= 1.1.0`).
 
 ---
 
@@ -12,7 +12,7 @@ Originally conceived as a standalone proxy (**Barrel CraftsMine**), the project 
 
 ### Credits and Technical References
 * **Development and Architecture:** Creadores Program (Trollhunters501) with protocol engineering and debugging assistance from **Google Gemini** and **Google AI Studio**, plus code analysis, surgical patch generation, and build assistance from **[Z.ai](https://z.ai/)**.
-* **Reverse Engineering and Protocol Reference:** Based on packet structures, NBT, inventories, and network mappings from **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** (MCPE `0.14.x`), **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)**, and **[MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)**, built on top of **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** (Protocol `113`).
+* **Reverse Engineering and Protocol Reference:** Based on packet structures, NBT, inventories, and network mappings from **[Nukkit-MOT-Retro](https://github.com/iOSArchiveMC/Nukkit-MOT-Retro)** (MCPE `0.11.x`–modern), **[Nukkit-Retro](https://github.com/MemoriesOfTime/Nukkit-Retro)** (MCPE `0.14.x`), **[Multiversion API](https://github.com/VeoZaxOfficial/Multiversion-API-0.14.x-0.15.10-1.1.x-VeoZax-API-Build-2.0)**, and **[MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x)**, built on top of **[Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT)** (Protocol `113`).
 
 ---
 
@@ -20,6 +20,9 @@ Originally conceived as a standalone proxy (**Barrel CraftsMine**), the project 
 
 | Protocol | MCPE Version | RakNet | Translation Strategy |
 |----------|--------------|--------|----------------------|
+| `27` | `0.11.0` | `v5` | Legacy `ProtocolInfo27` IDs (`Login 0x82`, `Batch 0xb1`), 0.11 login layout (int clientId, no UUID/key), raw frames without `0x8e` |
+| `28 - 34` | `0.12.0` – `0.12.3` | `v6` | 0.12 login/skin layout (long clientId + UUID + slim skin), base-0x8f IDs, batch `0x92` with raw or int32BE sub-packets |
+| `37 - 39` | `0.13.0` – `0.13.2` | `v6` | 0.13 login/skin model string, 0.13 `PlayerList` skin formats, length-prefixed sub-packets, pre-0.14 `StartGame`/`UseItem`/slot NBT |
 | `41 - 70` | `0.14.0` – `0.14.3` | `v6` | `0.14.x` NBT/slot serialization, `windowId`/container types, dynamic item/entity filtering (`0.15+`), piston extension to wooden planks |
 | `80 - 84` | `0.15.0` – `0.15.10` | `v7` | Fixed encoding (BE/LE), no VarInts, 128-column chunks, ResourcePacks bypass, container adjustments (e.g., brewing stand), and legacy block/biome remapping |
 | `90 - 91` | `0.15.90` – `0.17.0` | `v8` | Initial VarInts, `PacketsIds91` IDs, classic chunk ordering, and ARGB biomes |

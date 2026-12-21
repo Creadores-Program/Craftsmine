@@ -22,6 +22,10 @@ public final class LegacyNbtConverter {
 
     private static final int MAX_DEPTH = 48;
 
+    private static final Set<String> SUPPORTED_TILES_011 = Set.of(
+            "Chest", "Sign", "Furnace"
+    );
+
     private static final Set<String> SUPPORTED_TILES_PRE_80 = Set.of(
             "Chest", "Sign", "Furnace", "MobSpawner", "FlowerPot",
             "BrewingStand", "EnchantTable", "Cauldron", "Hopper",
@@ -129,6 +133,43 @@ public final class LegacyNbtConverter {
         return out.toByteArray();
     }
 
+
+    /**
+     * Igual que {@link #convertChunkTileEntities(byte[], LegacyProtocol)} pero envuelve los
+     * compounds en un TAG_List raiz. Los clientes 0.11 de era leen los tiles del chunk como
+     * lista (PocketMine 1.5 McRegion/Genisys 0.12: NBT::setData($list)), no como compounds
+     * concatenados; enviarlos concatenados hacia que el cliente 0.11 crasheara al cargar el chunk.
+     */
+    public static byte[] convertChunkTileEntitiesAsList(byte[] v113Tiles, LegacyProtocol dst) {
+        if (v113Tiles == null || v113Tiles.length == 0) {
+            return new byte[0];
+        }
+        ByteArrayInputStream bais = new ByteArrayInputStream(v113Tiles);
+        ListTag<CompoundTag> list = new ListTag<>();
+        while (bais.available() > 0) {
+            try {
+                Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, true);
+                if (!(parsed instanceof CompoundTag compound)) {
+                    break;
+                }
+                CompoundTag sanitized = sanitizeTileCompound(compound, dst);
+                if (sanitized != null) {
+                    list.add(sanitized);
+                }
+            } catch (IOException e) {
+                break;
+            }
+        }
+        if (list.isEmpty()) {
+            return new byte[0];
+        }
+        try {
+            return NBTIO.write(list, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException e) {
+            return new byte[0];
+        }
+    }
+
     /**
      * Convierte y sanitiza el CompoundTag de un BlockEntityDataPacket (0x38 -> 0x32) para {@code dst}.
      * Retorna {@code null} si el tile entity no existe en la version destino y el paquete debe suprimirse.
@@ -182,6 +223,37 @@ public final class LegacyNbtConverter {
         String tileId = source.getString("id");
         if (tileId == null || tileId.isEmpty()) {
             return null;
+        }
+        if (dst.getProtocol() == 27) {
+            // 0.11 usa un NBT minimo: id, x, y, z + Items/Text1-4/BurnTime.
+            // Se descartan tags modernos (Findable, isMovable, etc.) que el cliente de era
+            // puede no tolerar; los cofres/hornos se envian vacios para evitar items modernos.
+            if (!SUPPORTED_TILES_011.contains(tileId)) {
+                // La era 0.11 solo conoce Chest/Sign/Furnace (Nukkit-Retro ProtocolInfo27):
+                // cualquier otro tile se suprime antes que enviar un compound desconocido.
+                return null;
+            }
+            CompoundTag clean11 = new CompoundTag();
+            clean11.putString("id", tileId);
+            clean11.putInt("x", source.getInt("x"));
+            clean11.putInt("y", source.getInt("y"));
+            clean11.putInt("z", source.getInt("z"));
+            if ("Chest".equals(tileId) || "Furnace".equals(tileId)) {
+                clean11.putList(new ListTag<CompoundTag>("Items"));
+            }
+            if ("Furnace".equals(tileId)) {
+                clean11.putShort("BurnTime", (short) 0);
+                clean11.putShort("CookTime", (short) 0);
+            }
+            if ("Sign".equals(tileId)) {
+                // Conservar el texto del letrero: vaciarlo hacia que el cliente 0.11
+                // mostrara letreros en blanco y podia desincronizar el NBT del tile.
+                clean11.putString("Text1", source.getString("Text1"));
+                clean11.putString("Text2", source.getString("Text2"));
+                clean11.putString("Text3", source.getString("Text3"));
+                clean11.putString("Text4", source.getString("Text4"));
+            }
+            return clean11;
         }
 
         if (dst.isBefore80()) {

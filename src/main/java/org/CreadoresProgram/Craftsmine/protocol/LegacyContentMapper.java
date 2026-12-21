@@ -821,6 +821,8 @@ public final class LegacyContentMapper {
         // los keys 0,1,2,3,4,15,23,24 (air, nametag ACTUAL, leadHolder, lead) y SOLO admite esos
         // keys (mas los opcionales 7,8,16,17); keys 14/18/19/20/21 son de 0.15.x y se omiten.
         boolean pre80 = dst.isBefore80();
+        // 0.11-0.13 usan DATA_TYPE_LONG = 8 (7 = ROTATION); 0.14+ usan 7.
+        int legacyLongType = dst.getProtocol() < 40 ? 8 : DATA_TYPE_LONG;
         boolean wroteAir = false;
         boolean wroteBedPos = false;
         boolean sleepFlagActive = false;
@@ -999,7 +1001,7 @@ public final class LegacyContentMapper {
                     if (pre80) {
                         leadHolderEid = holder; // se emite en el bloque de defaults 0.14.x
                     } else {
-                        out.writeByte((DATA_TYPE_LONG << 5) | 23);
+                        out.writeByte((legacyLongType << 5) | 23);
                         out.writeLongLE(holder);
                     }
                 }
@@ -1036,7 +1038,7 @@ public final class LegacyContentMapper {
                 out.writeByte(animalFlags);
             }
             if (sawOwnerEid || (sawV113Flags && !v113Tamed)) {
-                out.writeByte((DATA_TYPE_LONG << 5) | 0x11);
+                out.writeByte((legacyLongType << 5) | 0x11);
                 out.writeLongLE(v113Tamed ? v113OwnerEid : -1L);
             }
         }
@@ -1076,7 +1078,7 @@ public final class LegacyContentMapper {
             }
             // leadHolder (23, LLong) y lead (24, byte) se escriben SIEMPRE en 0.14.x
             // (ninguna rama inline los emite para pre80).
-            out.writeByte((DATA_TYPE_LONG << 5) | 23);
+            out.writeByte((legacyLongType << 5) | 23);
             out.writeLongLE(leadHolderEid);
             out.writeByte((DATA_TYPE_BYTE << 5) | 24);
             out.writeByte(leashed ? 1 : 0);
