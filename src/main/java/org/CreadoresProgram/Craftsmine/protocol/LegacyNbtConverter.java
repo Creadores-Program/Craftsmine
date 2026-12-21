@@ -448,6 +448,40 @@ public final class LegacyNbtConverter {
      * 32767 el prefijo LShort se vuelve negativo y todo lector con signo del wire pierde el
      * NBT. Es copia defensiva: ante cualquier fallo de parseo devuelve el NBT original.
      */
+    /**
+     * Inversa de la conversion outbound LongTag -> StringTag de la era 0.14.x (41-70). El
+     * cliente 0.14.3 envia map_uuid como StringTag decimal (libminecraftpe.so MapItem::getMapId
+     * 0x00666fd0 lee getString("map_uuid") y parsea el decimal; MapItem::setItemInstanceInfo
+     * 0x00667c20 lo escribe con putString), pero el nucleo v113 espera LongTag
+     * (Nukkit-MOT ItemMap.getMapId -> CompoundTag.getLong). Sin esta normalizacion el ItemMap
+     * vivo queda envenenado y MapInfoRequestPacket lanza ClassCastException. Devuelve la
+     * referencia original si no hay StringTag numerico; ante parseo invalido no toca nada.
+     */
+    public static byte[] normalizeMapUuidToLong(byte[] littleEndianNbt) {
+        if (littleEndianNbt == null || littleEndianNbt.length == 0) {
+            return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
+        }
+        try (ByteArrayInputStream bais = new ByteArrayInputStream(littleEndianNbt)) {
+            Tag parsed = NBTIO.readTag(bais, ByteOrder.LITTLE_ENDIAN, false);
+            if (!(parsed instanceof CompoundTag compound)
+                    || !(compound.get("map_uuid") instanceof StringTag mapUuidStr)) {
+                return littleEndianNbt;
+            }
+            long value;
+            try {
+                value = Long.parseLong(mapUuidStr.data.trim());
+            } catch (NumberFormatException nfe) {
+                return littleEndianNbt;
+            }
+            CompoundTag copy = compound.copy();
+            copy.remove("map_uuid");
+            copy.putLong("map_uuid", value);
+            return NBTIO.write(copy, ByteOrder.LITTLE_ENDIAN, false);
+        } catch (IOException | RuntimeException e) {
+            return littleEndianNbt;
+        }
+    }
+
     public static byte[] stripMapColors(byte[] littleEndianNbt) {
         if (littleEndianNbt == null || littleEndianNbt.length == 0) {
             return littleEndianNbt == null ? new byte[0] : littleEndianNbt;
