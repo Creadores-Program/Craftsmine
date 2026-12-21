@@ -217,6 +217,9 @@ public final class PacketIdMapper {
         unmap(f, 0xC9);
         unmap(f, 0xCA);
         unmap(f, 0xCB);
+        // 0.13 SI tiene TransferPacket 0x1B (Nukkit-Retro): se mapea explicito porque ya no
+        // se hereda de V0_14, donde se elimino (0.14 no tiene ese id en el wire).
+        map(f, 0x1B, ProtocolInfo_v113.TRANSFER_PACKET);
     }
 
     private static void copyFrom(LegacyProtocol.Family source, LegacyProtocol.Family target) {
@@ -295,7 +298,9 @@ public final class PacketIdMapper {
         map(f, 0xC9, ProtocolInfo_v113.CHUNK_RADIUS_UPDATED_PACKET);
         map(f, 0xCA, ProtocolInfo_v113.ITEM_FRAME_DROP_ITEM_PACKET);
         map(f, 0xCB, ProtocolInfo_v113.REPLACE_ITEM_IN_SLOT_PACKET);
-        map(f, 0x1B, ProtocolInfo_v113.TRANSFER_PACKET);
+        // SIN Transfer en 0.14.x: MinecraftPackets::createPacket (libminecraftpe014.so 0x0045ba74)
+        // solo acepta ids de wire 0x8f..0xcb (subs #0x8f, cmp #0x3c, bhi->default=null): el
+        // 0x1B de 0.11-0.12 no existe en esta era y un paquete con ese id se descarta de raiz.
     }
 
     private static void initV015() {

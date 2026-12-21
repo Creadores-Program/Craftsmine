@@ -228,6 +228,11 @@ public final class LegacyNbtConverter {
             // 0.11 usa un NBT minimo: id, x, y, z + Items/Text1-4/BurnTime.
             // Se descartan tags modernos (Findable, isMovable, etc.) que el cliente de era
             // puede no tolerar; los cofres/hornos se envian vacios para evitar items modernos.
+            if (!SUPPORTED_TILES_011.contains(tileId)) {
+                // La era 0.11 solo conoce Chest/Sign/Furnace (Nukkit-Retro ProtocolInfo27):
+                // cualquier otro tile se suprime antes que enviar un compound desconocido.
+                return null;
+            }
             CompoundTag clean11 = new CompoundTag();
             clean11.putString("id", tileId);
             clean11.putInt("x", source.getInt("x"));
@@ -251,11 +256,7 @@ public final class LegacyNbtConverter {
             return clean11;
         }
 
-        if (dst.getProtocol() == 27) {
-            if (!SUPPORTED_TILES_011.contains(tileId)) {
-                return null;
-            }
-        } else if (dst.isBefore80()) {
+        if (dst.isBefore80()) {
             if (!SUPPORTED_TILES_PRE_80.contains(tileId)) {
                 return null;
             }

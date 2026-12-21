@@ -2901,6 +2901,11 @@ public final class PacketTranslator {
         }
         int slot = in.readVarInt();
         int hotbar = in.readVarInt();
+        // 0.11-0.13 (< 40): el inventario de jugador de la era tiene 36 slots. Nukkit-MOT v113
+        // puede emitir slots >= 36 hacia windowId 0 y el cliente de era indexa fuera de rango.
+        // 0.14.x (41-70) SI admite 36..44: son los 9 slots de armadura del layout de 45
+        // ("PE is stupid and shows 9 less slots than you send it", Nukkit-Retro
+        // PlayerInventory.java:392-420) -> el guard se mantiene en < 40.
         if (dst.getProtocol() < 40 && windowId == 0 && slot >= 36) {
             return OutboundResult.drop(false);
         }
@@ -3025,8 +3030,10 @@ public final class PacketTranslator {
         if (windowId == 0 && !dst.isBefore80() && dst.isBefore90() && mappedSlots.size() > 36) {
             mappedSlots = new ArrayList<>(mappedSlots.subList(0, 36));
         }
-        // 0.11-0.13: el inventario de jugador tiene 36 slots; Nukkit-MOT v113 puede
-        // enviar 45 (incluye slots extra) y el cliente de era indexa fuera de rango.
+        // 0.11-0.13 (< 40): el inventario de jugador tiene 36 slots; Nukkit-MOT v113 puede
+        // enviar 45 y el cliente de era indexa fuera de rango. 0.14.x (41-70) SI requiere los
+        // 45 (36 + 9 de armadura: "PE is stupid and shows 9 less slots than you send it",
+        // Nukkit-Retro PlayerInventory.java:392-420) -> el guard se mantiene en < 40.
         if (windowId == 0 && dst.getProtocol() < 40 && mappedSlots.size() > 36) {
             mappedSlots = new ArrayList<>(mappedSlots.subList(0, 36));
         }
@@ -3393,9 +3400,21 @@ public final class PacketTranslator {
 
         LegacyStream out = LegacyStream.writer(20);
         if (dst.isBefore80()) {
-            // 0.11-0.14: byte(dimension) + byte(respawn?0:1), SIN Vector3.
+            // 0.11-0.13: byte(dimension) + byte(respawn?0:1), SIN Vector3.
+            if (dst.getProtocol() < 40) {
+                out.writeByte(safeDim);
+                out.writeByte(respawn ? 0 : 1);
+                return out.toByteArray();
+            }
+            // 0.14.x (41-70): ChangeDimensionPacket::read de la era (libminecraftpe014.so 0x00437038)
+            // lee byte(dimension) + Vector3(int32 x3) + byte(flag): el layout SIEMPRE lleva los
+            // 12 bytes de posicion. Sin ellos el BitStream quedaba desalineado y el siguiente
+            // paquete del batch se leia con bytes del actual (crash/estado corrupto al cambiar
+            // de dimension). El byte final es el flag de la era: 0 mantiene el layout byte a
+            // byte con main (writeBoolean(respawn)).
             out.writeByte(safeDim);
-            out.writeByte(respawn ? 0 : 1);
+            out.writeVector3(dst, pos[0], pos[1], pos[2]);
+            out.writeBoolean(respawn);
             return out.toByteArray();
         }
         if (dst.isBefore90()) {
