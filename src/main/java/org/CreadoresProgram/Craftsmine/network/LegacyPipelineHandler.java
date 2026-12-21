@@ -416,7 +416,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                     // TODO(0.11): full CraftingData/CraftingEvent format (0.12/0.13 ya se traducen:
                     // su layout es el de bedwarsa/PocketMine 1.5 y el cliente 0.12 necesita
                     // el paquete completo con cleanRecipes al final).
-                    if (targetProto.getProtocol() < 28 && (v113Pid == 0x35 || v113Pid == 0x36)) {
+                    if (targetProto.getProtocol() < 40 && (v113Pid == 0x35 || v113Pid == 0x36)) {
                         logger.debug(Category.DROP, String.format(
                                 "DROP crafting legacy [%s | p%d] v113 pid=0x%02x",
                                 state.getUsername(), targetProto.getProtocol(), v113Pid));
@@ -518,7 +518,7 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                         if (defersPreStart(targetProto) && !state.isStartGameSent()) {
                             if (v113Pid == (ProtocolInfo_v113.START_GAME_PACKET & 0xFF)) {
                                 // se envia en orden y luego se vacia la cola
-                            } else if (isPreStartDeferred(v113Pid)) {
+                            } else if (isPreStartDeferred(v113Pid, targetProto)) {
                                 state.addPendingPreStartPacket(legacyPacketBytes);
                                 continue;
                             }
@@ -869,12 +869,13 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
         return p >= 17 && p <= 39;
     }
 
-    private static boolean isPreStartDeferred(int v113Pid) {
-        return v113Pid == 0x27 // SetEntityData
-                || v113Pid == 0x32 // ContainerSetSlot
-                || v113Pid == 0x1F // MobEquipment
-                || v113Pid == 0x1E // UpdateAttributes
-                || v113Pid == 0x3F; // PlayerList
+    private static boolean isPreStartDeferred(int v113Pid, LegacyProtocol target) {
+        if (target.getProtocol() <= 27) {
+            return v113Pid != 0x02 && v113Pid != 0x05 && v113Pid != 0x06
+                    && v113Pid != 0x07 && v113Pid != 0x0B;
+        }
+        return v113Pid == 0x27 || v113Pid == 0x32 || v113Pid == 0x1F
+                || v113Pid == 0x1E || v113Pid == 0x3F;
     }
 
     public static int indexOfPlayStatus014(List<byte[]> subPackets) {

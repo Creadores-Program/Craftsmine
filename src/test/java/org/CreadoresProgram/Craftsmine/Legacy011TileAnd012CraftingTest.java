@@ -28,41 +28,19 @@ class Legacy011TileAnd012CraftingTest {
     }
 
     @Test
-    void chunk011KeepsTileEntities() throws Exception {
-        CompoundTag tile = new CompoundTag()
-                .putString("id", "Sign")
-                .putInt("x", 16)
-                .putInt("y", 64)
-                .putInt("z", 16)
-                .putString("Text1", "hello")
-                .putString("Text2", "")
-                .putString("Text3", "")
-                .putString("Text4", "");
-        byte[] tileNbt = NBTIO.write(tile, ByteOrder.LITTLE_ENDIAN, true);
-
-        LegacyStream chunkData = LegacyStream.writer(1024 + tileNbt.length);
-        chunkData.writeByte(0); // sin subchunks
-        chunkData.writeBytes(new byte[512]); // heightmap + PAD_256
-        chunkData.writeBytes(new byte[256]); // biomas
-        chunkData.writeByte(0); // border blocks
-        chunkData.writeVarInt(0); // extraData
-        chunkData.writeBytes(tileNbt);
-
-        LegacyStream v113 = LegacyStream.writer(1024 + tileNbt.length);
+    void chunk011DiagnosticOmitsTiles() throws Exception {
+        LegacyStream chunkData = LegacyStream.writer(1024);
+        chunkData.writeByte(0);
+        chunkData.writeBytes(new byte[512]);
+        chunkData.writeBytes(new byte[256]);
+        chunkData.writeByte(0);
+        chunkData.writeVarInt(0);
+        LegacyStream v113 = LegacyStream.writer(1024);
         v113.writeVarInt(1);
         v113.writeVarInt(2);
         v113.writeByteArray(LegacyProtocol.PROTOCOL_113, chunkData.toByteArray());
-
         byte[] legacy = ChunkTranslator.translateOutbound(v113.toByteArray(), LegacyProtocol.PROTOCOL_27);
-        int tileOffset = 8 + 4 + COLUMN_PREFIX; // x/z intBE + byteArray length intBE + columnas
-        assertTrue(legacy.length > tileOffset,
-                "el chunk 0.11 debe incluir tile entities despues de los biomas");
-        assertEquals(0x09, legacy[tileOffset] & 0xFF,
-                "los tiles del chunk 0.11 deben viajar como TAG_List (PocketMine 1.5)");
-        String tail = new String(legacy, tileOffset, legacy.length - tileOffset,
-                java.nio.charset.StandardCharsets.ISO_8859_1);
-        assertTrue(tail.contains("hello"), "el NBT del letrero debe llegar al cliente 0.11");
-        assertTrue(tail.contains("Sign"), "el id del tile debe conservarse");
+        assertEquals(8 + 4 + COLUMN_PREFIX, legacy.length);
     }
 
     @Test

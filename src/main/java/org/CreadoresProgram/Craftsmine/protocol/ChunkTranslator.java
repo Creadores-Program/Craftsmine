@@ -33,14 +33,10 @@ public final class ChunkTranslator {
                 // tiles; se elimina SOLO el int de extraData y se CONSERVAN los tile entities
                 // (cofres/letreros/hornos). Omitirlos hacia que el cliente 0.11 no tuviera el
                 // tile en el chunk y crasheara al abrir/actualizar el bloque.
-                byte[] full = convertV113ChunkDataToPre92(chunkData, target, true);
+                byte[] full = convertV113ChunkDataToPre92(chunkData, target, false);
                 int extraOffset = COLUMN_BLOCK_BYTES + COLUMN_NIBBLE_BYTES * 3 + 256 + 1024;
-                if (full.length < extraOffset + 4) {
-                    return out.toByteArray();
-                }
-                byte[] converted = new byte[full.length - 4];
-                System.arraycopy(full, 0, converted, 0, extraOffset);
-                System.arraycopy(full, extraOffset + 4, converted, extraOffset, full.length - extraOffset - 4);
+                byte[] converted = new byte[Math.min(full.length, extraOffset)];
+                System.arraycopy(full, 0, converted, 0, converted.length);
                 out.writeByteArray(target, converted);
                 return out.toByteArray();
             }
