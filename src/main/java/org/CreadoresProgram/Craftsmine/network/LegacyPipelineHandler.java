@@ -550,13 +550,6 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 return;
             }
 
-            // 0.11-0.14: Nukkit-MOT envia SetEntityData/ContainerSetSlot/MobEquipment antes de
-            // StartGame. Los clientes de era esperan StartGame primero; moverlo al inicio del
-            // lote evita que se queden bloqueados en la pantalla de carga.
-            if (targetProto.isBefore80() && legacySubs.size() > 1) {
-                legacySubs = startGameFirst(legacySubs, targetProto);
-            }
-
             // 0.11-0.13 (RakNet v5/v6/v7): enviar cada paquete como frame independiente.
             // Nukkit-Retro hace lo mismo (RakNetPlayerSession.sendPacket escribe el buffer
             // crudo para <=0.13.2). Un BatchPacket con varias chunks de 83KB hace que esos
@@ -882,32 +875,6 @@ public final class LegacyPipelineHandler extends ChannelDuplexHandler {
                 || v113Pid == 0x1F // MobEquipment
                 || v113Pid == 0x1E // UpdateAttributes
                 || v113Pid == 0x3F; // PlayerList
-    }
-
-    private static List<byte[]> startGameFirst(List<byte[]> subPackets, LegacyProtocol target) {
-        int pid = PacketIdMapper.toLegacy(target, ProtocolInfo_v113.START_GAME_PACKET & 0xFF);
-        if (pid == PacketIdMapper.UNMAPPED) {
-            return subPackets;
-        }
-        int idx = -1;
-        for (int i = 0; i < subPackets.size(); i++) {
-            byte[] pk = subPackets.get(i);
-            if (pk != null && pk.length > 0 && (pk[0] & 0xFF) == pid) {
-                idx = i;
-                break;
-            }
-        }
-        if (idx <= 0) {
-            return subPackets;
-        }
-        List<byte[]> out = new ArrayList<>(subPackets.size());
-        out.add(subPackets.get(idx));
-        for (int i = 0; i < subPackets.size(); i++) {
-            if (i != idx) {
-                out.add(subPackets.get(i));
-            }
-        }
-        return out;
     }
 
     public static int indexOfPlayStatus014(List<byte[]> subPackets) {
