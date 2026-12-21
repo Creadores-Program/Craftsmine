@@ -29,9 +29,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * Contrato del filtro (cuello de botella writeSlot + codificador manual 0.14 de
  * MobEquipment/MobArmor): map_uuid LongTag -> StringTag decimal para 41-70, VERBATIM si ya es
  * StringTag de la era, y SIN tocar el NBT de otros rangos (80-112 se rige por
- * sanitizeItemNbt y 113 por el nucleo canonico). El NBT de la era hacia el nucleo (inbound,
- * writeSlot(113)) sigue VERBATIM tras la eliminacion de la normalizacion redundante
- * (MapUuidInboundNormalizationTest).
+ * sanitizeItemNbt y 113 por el nucleo canonico). Inbound, PacketTranslator normaliza el
+ * StringTag de la era a LongTag solo para 41-70 antes de writeSlot(113) (ver
+ * MapSurvival014RegressionTest); writeSlot(113) en si no reescribe NBT.
  */
 class MapUuidEraStringFilter014Test {
 
