@@ -902,7 +902,7 @@ public final class LegacyContentMapper {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 21); // DATA_IN_LOVE
                     out.writeByte(1);
                 }
-                leashed = (flags & (1L << 30)) != 0; // DATA_FLAG_LEASHED (v113 bit 30)
+                leashed = (flags & (1L << 28)) != 0; // DATA_FLAG_LEASHED (wire v113 bit 28, Nukkit-MOT 45b4120)
                 if (!pre80 && leashed) {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 24); // DATA_LEAD
                     out.writeByte(1);
@@ -937,7 +937,7 @@ public final class LegacyContentMapper {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 8);
                     out.writeByte(amb);
                 }
-                case 24 -> { // DATA_ENTITY_AGE (v113 wire key 24 -> 0.15 key 14 byte)
+                case 25 -> { // DATA_ENTITY_AGE (v113 wire key 25, Nukkit-MOT 45b4120 -> 0.15 key 14 byte)
                     int age = readMetaAsInt(in, type);
                     // Para tameables la key 14 la escribe la sintesis de abajo con los bits de
                     // animal (baby|sitting|angry) para no duplicar la key en un mismo dump.
@@ -946,7 +946,7 @@ public final class LegacyContentMapper {
                         out.writeByte(age != 0 ? 1 : 0);
                     }
                 }
-                case 26 -> { // DATA_PLAYER_FLAGS (v113 wire key 26 -> 0.15 key 16 byte)
+                case 27 -> { // DATA_PLAYER_FLAGS (v113 wire key 27, Nukkit-MOT 45b4120 -> 0.15 key 16 byte)
                     int pf = readMetaAsInt(in, type);
                     wroteSleepFlag = true;
                     // DATA_PLAYER_FLAG_SLEEP = 1 => BIT 1 (pf & 2), NO bit 0 (Nukkit-Retro
@@ -958,7 +958,7 @@ public final class LegacyContentMapper {
                     out.writeByte((DATA_TYPE_BYTE << 5) | 16);
                     out.writeByte(pf);
                 }
-                case 28 -> { // DATA_PLAYER_BED_POSITION (v113 wire key 28 -> 0.15 key 17 pos)
+                case 29 -> { // DATA_PLAYER_BED_POSITION (v113 wire key 29, Nukkit-MOT 45b4120 -> 0.15 key 17 pos)
                     if (type == DATA_TYPE_POS) {
                         // v113 POS = 3 x putVarInt zigzag (Nukkit-MOT Binary.writeMetadata,
                         // Binary.java:243-248 + VarInt.writeVarInt zigzag, VarInt.java:174-176).
@@ -1193,7 +1193,7 @@ public final class LegacyContentMapper {
                     // 0.16), ORPHANED(28) y 40+ (sin equivalente en 90).
                     long low = flags & 0x7FFFFL;
                     long mid = ((flags >>> 23) & 0x1FL) << 20;
-                    long leash = ((flags >>> 29) & 0x1L) << 25;
+                    long leash = ((flags >>> 28) & 0x1L) << 25;
                     long high = ((flags >>> 30) & 0x3FFL) << 27;
                     flags = low | mid | leash | high;
                 } else {
@@ -1207,11 +1207,11 @@ public final class LegacyContentMapper {
                     // fuera (1.1 tiene LEASHED=28), LEASHED(29) -> 28, 30..41 identidad y 43..44
                     // identidad; 42 y 45+ fuera (45 es la zona de colision LINGER/CAN_DASH/
                     // HAS_COLLISION del dataVersions[0]).
-                    long low = flags & 0x0FFFFFFFL;
-                    long leash = ((flags >>> 29) & 0x1L) << 28;
-                    long high = flags & 0x3FFC0000000L;   // bits 30..41 (2^42-2^30)
-                    long mount = flags & 0x180000000000L; // bits 43..44 (2^45-2^43)
-                    flags = low | leash | high | mount;
+                    // Nukkit-MOT 45b4120: LEASHED ya viaja en el bit 28 del wire v113.
+                    long low = flags & 0x1FFFFFFFL;        // bits 0..28 (incluye LEASHED=28)
+                    long high = flags & 0x3FFC0000000L;    // bits 30..41 (2^42-2^30)
+                    long linger = flags & (1L << 45);      // LINGER=45
+                    flags = low | high | linger;
                 }
                 writtenCount++;
                 entries.writeUnsignedVarInt(0);

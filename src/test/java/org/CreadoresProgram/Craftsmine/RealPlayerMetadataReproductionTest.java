@@ -25,8 +25,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Reproduccion con el SERIALIZADOR REAL de Nukkit-MOT (Binary.writeMetadata con
  * GameVersion.V1_1_0) de los dumps que un Player difunde al dormir:
  * - Nukkit-MOT difunde DELTAS (Entity.setDataProperty, Entity.java:3509-3523):
- *   al tocar la cama: dump A = solo key 28 (cama); dump B = solo key 26 (pf=2, bit 1 sleep).
- * - Al despertar: removeDataProperty(28) sin difusion + dump C = solo key 26 con pf=0.
+ *   al tocar la cama: dump A = solo key 29 (cama); dump B = solo key 27 (pf=2, bit 1 sleep).
+ *   (Nukkit-MOT 45b4120: protocol 113 desplaza las keys >=24 en +1.)
+ * - Al despertar: removeDataProperty(28) sin difusion + dump C = solo key 27 con pf=0.
  * DATA_PLAYER_FLAG_SLEEP = 1 => BIT 1 (pf=2). Verificado en Nukkit-Retro EntityHuman.java:23-24,
  * Nukkit-MOT EntityHuman.java:28, MySoft Entity.php:160, Multiversion-014 Entity.php:52-53.
  *
@@ -155,28 +156,28 @@ class RealPlayerMetadataReproductionTest {
     }
 
     /**
-     * Delta REAL #2 de Nukkit-MOT al dormir: SOLO key 26 con pf=2 (bit 1 = SLEEP).
+     * Delta REAL #2 de Nukkit-MOT al dormir: SOLO key 27 con pf=2 (bit 1 = SLEEP).
      * REGRESION DEL CRASH 0.14: no debe sintetizarse cama (0,0,0) con el bit de dormir activo.
      */
     @Test
     void reproduceRealDeltaSequenceAtBedTouch() {
         EntityMetadata delta1 = new EntityMetadata();
         delta1.put(new IntPositionEntityData(Entity.DATA_PLAYER_BED_POSITION, 320, 68, -140));
-        Map<Integer, int[]> keys1 = runScenario("DELTA #1 tocar cama: solo key 28 (cama real)", delta1, ALL);
+        Map<Integer, int[]> keys1 = runScenario("DELTA #1 tocar cama: solo key 29 (cama real)", delta1, ALL);
         assertEquals(320, keys1.get(17)[0]);
         assertEquals(68, keys1.get(17)[1]);
         assertEquals(-140, keys1.get(17)[2]);
 
         EntityMetadata delta2 = new EntityMetadata();
         delta2.putByte(EntityHuman.DATA_PLAYER_FLAGS, 2); // bit 1 = SLEEP (EntityHuman.java:28)
-        Map<Integer, int[]> keys2 = runScenario("DELTA #2 dormir: solo key 26 con pf=2 (bit 1 sleep)", delta2, ALL);
+        Map<Integer, int[]> keys2 = runScenario("DELTA #2 dormir: solo key 27 con pf=2 (bit 1 sleep)", delta2, ALL);
         // La cama del DELTA #1 ya esta en el cliente; el delta de dormir NO debe traer (0,0,0)
         assertNull(keys2.get(17), "delta de dormir no debe sintetizar cama (0,0,0)");
         assertEquals(2, keys2.get(16)[0], "bit 1 = SLEEP debe viajar intacto");
 
         EntityMetadata deltaWake = new EntityMetadata();
         deltaWake.putByte(EntityHuman.DATA_PLAYER_FLAGS, 0); // despertar: bit limpio
-        Map<Integer, int[]> keysWake = runScenario("DELTA #3 despertar: solo key 26 con pf=0", deltaWake, ALL);
+        Map<Integer, int[]> keysWake = runScenario("DELTA #3 despertar: solo key 27 con pf=0", deltaWake, ALL);
         // Al despertar SI se sintetiza la limpieza (Nukkit-Retro stopSleep Player.java:1117-1118;
         // MySoft Player.php:1586): key 17 = (0,0,0) para 0.14 Y 0.15
         assertEquals(0, keysWake.get(17)[0]);

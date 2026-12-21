@@ -20,11 +20,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
  * setDataFlag hace flags ^= 1 << id => pf=2 al dormir).
  *
  * Nukkit-MOT difunde DELTAS de metadata al dormir (Entity.setDataProperty, Entity.java:3509-3523):
- * al tocar la cama llegan DOS paquetes: solo key 28 (cama) y luego solo key 26 (pf=2 bit sleep).
+ * al tocar la cama llegan DOS paquetes: solo key 29 (cama) y luego solo key 27 (pf=2 bit sleep)
+ * (Nukkit-MOT 45b4120: protocol 113 desplaza las keys >=24 en +1).
  * Cubre:
- * - Dormir (delta solo key 26, pf=2): 0.14 NO debe sintetizar cama (0,0,0) junto al bit de
+ * - Dormir (delta solo key 27, pf=2): 0.14 NO debe sintetizar cama (0,0,0) junto al bit de
  *   dormir (bug de fix/bed: crash 0.14 al tocar la cama y terceros dormidos en (0,0,0)).
- * - Despertar (delta solo key 26, pf=0): se sintetiza key 17 = (0,0,0) para 0.14 Y 0.15
+ * - Despertar (delta solo key 27, pf=0): se sintetiza key 17 = (0,0,0) para 0.14 Y 0.15
  *   (Nukkit-Retro stopSleep Player.java:1117-1118 + writeLegacyMetadata Binary.java:136-171
  *   compartido por 0.14/0.15; MySoft Player.php:1586 + NetworkBinaryStream.php:949-955).
  * - 0.15.x (80-84): la cama no debe duplicarse en Y ni desincronizar el dump.
@@ -53,11 +54,11 @@ class SleepMetadataOutboundTest {
             w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
             w.writeVarLong(0L);
         }
-        w.writeUnsignedVarInt(26);  // DATA_PLAYER_FLAGS (EntityHuman.java:31)
+        w.writeUnsignedVarInt(27);  // DATA_PLAYER_FLAGS wire v113 (26+1, Nukkit-MOT 45b4120)
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
         w.writeByte(sleeping ? 2 : 0); // BIT 1 = DATA_PLAYER_FLAG_SLEEP => pf=2 (EntityHuman.java:28)
         if (withBedPos) {
-            w.writeUnsignedVarInt(28);  // DATA_PLAYER_BED_POSITION (Entity.java:121)
+            w.writeUnsignedVarInt(29);  // DATA_PLAYER_BED_POSITION wire v113 (28+1, Nukkit-MOT 45b4120)
             w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
             w.writeVarInt(320);         // x
             w.writeVarInt(68);          // y: zigzag 136 -> 0x88 0x01 (2 bytes)
@@ -69,25 +70,25 @@ class SleepMetadataOutboundTest {
         return w.toByteArray();
     }
 
-    /** Delta #2 real de Nukkit-MOT al dormir: SOLO key 26 con el bit sleep (pf=2). */
+    /** Delta #2 real de Nukkit-MOT al dormir: SOLO key 27 con el bit sleep (pf=2). */
     private static byte[] buildV113SleepFlagDelta(long eid) {
         LegacyStream w = LegacyStream.writer(16);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
         w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         w.writeUnsignedVarInt(1);  // delta: solo la key cambiada (Entity.java:3515-3523)
-        w.writeUnsignedVarInt(26);
+        w.writeUnsignedVarInt(27);
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
         w.writeByte(2);            // bit 1 = SLEEP => pf=2
         return w.toByteArray();
     }
 
-    /** Delta #1 real de Nukkit-MOT al tocar la cama: SOLO key 28 (posicion de cama). */
+    /** Delta #1 real de Nukkit-MOT al tocar la cama: SOLO key 29 (posicion de cama). */
     private static byte[] buildV113BedPosDelta(long eid) {
         LegacyStream w = LegacyStream.writer(24);
         w.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
         w.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         w.writeUnsignedVarInt(1);
-        w.writeUnsignedVarInt(28);
+        w.writeUnsignedVarInt(29);
         w.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
         w.writeVarInt(320);
         w.writeVarInt(68);
@@ -108,10 +109,10 @@ class SleepMetadataOutboundTest {
         v113.putByte((byte) (ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF));
         v113.putUnsignedVarInt(7L);   // eid de un tercer jugador (byte identico a putUnsignedVarLong para 7 < 128)
         v113.putUnsignedVarInt(3);
-        v113.putUnsignedVarInt(26);   // DATA_PLAYER_FLAGS
+        v113.putUnsignedVarInt(27);   // DATA_PLAYER_FLAGS wire v113 (Nukkit-MOT 45b4120)
         v113.putUnsignedVarInt(LegacyContentMapper.DATA_TYPE_BYTE);
         v113.putByte((byte) 2);       // BIT 1 = DATA_PLAYER_FLAG_SLEEP (EntityHuman.java:28)
-        v113.putUnsignedVarInt(28);   // DATA_PLAYER_BED_POSITION
+        v113.putUnsignedVarInt(29);   // DATA_PLAYER_BED_POSITION wire v113
         v113.putUnsignedVarInt(LegacyContentMapper.DATA_TYPE_POS);
         v113.putVarInt(320);          // x
         v113.putVarInt(68);           // y (2 bytes zigzag: 136 -> 0x88 0x01)
@@ -141,7 +142,7 @@ class SleepMetadataOutboundTest {
 
     @Test
     void sleepStartDeltaMustNotSynthesizeZeroBedFor014Or015() {
-        // REGRESION DEL CRASH 0.14 (fix/bed): al tocar la cama, Nukkit-MOT difunde la key 26
+        // REGRESION DEL CRASH 0.14 (fix/bed): al tocar la cama, Nukkit-MOT difunde la key 27
         // sola (delta) con pf=2 (bit 1 = sleep). El bit mal leido (pf & 1 en vez de pf & 2)
         // hacia sleepFlagActive=false AL DORMIR y sintetizaba key 17 = (0,0,0) junto al bit
         // de dormir: el cliente 0.14 metia al jugador (propio y de terceros) en una cama en
@@ -185,7 +186,7 @@ class SleepMetadataOutboundTest {
 
     @Test
     void bedPosDeltaTranslatesRealBedFor014And015() {
-        // Delta #1 al tocar la cama: solo key 28. 0.14 recibe la cama REAL + defaults (SIN nametag
+        // Delta #1 al tocar la cama: solo key 29. 0.14 recibe la cama REAL + defaults (SIN nametag
         // default: el delta no trae la key 4 y escribir "" borraria el nametag del cliente),
         // 0.15 solo la cama real. Ninguno recibe (0,0,0).
         for (int proto : P014) {

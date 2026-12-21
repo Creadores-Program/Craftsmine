@@ -1701,17 +1701,17 @@ class ProtocolBridgeTest {
         // SetEntityData DATA_FLAGS + remapeo de bits wire v113 -> 110 y 105
         // NOTA: el eid se serializa como Nukkit-MOT v113 real (putEntityRuntimeId ->
         // putUnsignedVarLong para protocol < v1_2_0 post commit 98a0c7f). El long de DATA_FLAGS
-        // del wire v113 es dataVersions[0] (EntityMetadata.convertFlagsToDataVersions: interno
-        // 22/23/24/25/28/30/48 -> wire 22/23/24/25/27/29/45), NO el layout interno.
+        // del wire v113 es el layout legacy de EntityMetadata.getFlagVersions/legacyExtendedFlags
+        // (Nukkit-MOT 45b4120: WALKER y HAS_COLLISION fuera; LEASHED en 28, LINGER en 45).
         LegacyStream metaV113 = LegacyStream.writer(32);
         metaV113.writeByte(ProtocolInfo_v113.SET_ENTITY_DATA_PACKET & 0xFF);
         metaV113.writeUnsignedVarLong(1L);
         metaV113.writeUnsignedVarInt(1);
         metaV113.writeUnsignedVarInt(0); // key DATA_FLAGS
         metaV113.writeUnsignedVarInt(LegacyContentMapper.DATA_TYPE_LONG);
-        // bits del wire v113 real: CAN_FLY(21) | WALKER(22) | SITTING(23) | TAMED(27) |
-        // LEASHED(29) | HAS_COLLISION (interno 48 -> wire 45)
-        long v113Flags = (1L << 21) | (1L << 22) | (1L << 23) | (1L << 27) | (1L << 29) | (1L << 45);
+        // bits del wire v113 real (45b4120): CAN_FLY(21) | SITTING(23) | TAMED(27) |
+        // LEASHED(28) | LINGER(45)
+        long v113Flags = (1L << 21) | (1L << 23) | (1L << 27) | (1L << 28) | (1L << 45);
         metaV113.writeVarLong(v113Flags);
 
         PacketTranslator.OutboundResult meta110 = PacketTranslator.translateOutbound(metaV113.toByteArray(), LegacyProtocol.PROTOCOL_110, false);
@@ -1721,9 +1721,9 @@ class ProtocolBridgeTest {
         assertEquals(1, mr110.readUnsignedVarInt());
         assertEquals(0, mr110.readUnsignedVarInt());
         assertEquals(LegacyContentMapper.DATA_TYPE_LONG, mr110.readUnsignedVarInt());
-        // PROTOCOL_110 (ActorMetadataList FLAGS): 0..27 identidad del wire 1.1 (CAN_FLY/WALKER/
-        // SITTING/TAMED) + LEASHED(29)->28; ORPHANED(28) y HAS_COLLISION(wire 45) fuera
-        long expected110 = (1L << 21) | (1L << 22) | (1L << 23) | (1L << 27) | (1L << 28);
+        // PROTOCOL_110 (ActorMetadataList FLAGS): 0..28 identidad del wire 1.1 (CAN_FLY/
+        // SITTING/TAMED/LEASHED) + LINGER(45)
+        long expected110 = (1L << 21) | (1L << 23) | (1L << 27) | (1L << 28) | (1L << 45);
         assertEquals(expected110, mr110.readVarLong());
 
         PacketTranslator.OutboundResult meta105 = PacketTranslator.translateOutbound(metaV113.toByteArray(), LegacyProtocol.PROTOCOL_105, false);
@@ -1733,8 +1733,8 @@ class ProtocolBridgeTest {
         mr105.readUnsignedVarInt();
         mr105.readUnsignedVarInt();
         mr105.readUnsignedVarInt();
-        // PROTOCOL_90 (ActorMetadataList FLAGS): SITTING(23)->20, TAMED(27)->24, LEASHED(29)->25;
-        // CAN_FLY(21)/WALKER(22) (19..22 inexistentes en 0.16) y HAS_COLLISION(45) fuera
+        // PROTOCOL_90 (ActorMetadataList FLAGS): SITTING(23)->20, TAMED(27)->24, LEASHED(28)->25;
+        // CAN_FLY(21) (19..22 inexistentes en 0.16) y LINGER(45, sin equivalente en 90) fuera
         long expected105 = (1L << 20) | (1L << 24) | (1L << 25);
         assertEquals(expected105, mr105.readVarLong());
 
