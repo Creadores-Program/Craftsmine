@@ -203,7 +203,8 @@ public final class Legacy0910Translator {
         long eid = in.readIntBE() & 0xFFFFFFFFL;
         eid = normalizeInboundEid(eid, state);
         float x = in.readFloatBE();
-        float y = in.readFloatBE();
+        // Nukkit espera packet.y = pies + baseOffset(1.62); el cliente 0.10 envia pies.
+        float y = in.readFloatBE() + 1.62f;
         float z = in.readFloatBE();
         float yaw = in.readFloatBE();
         float pitch = in.readFloatBE();
@@ -220,7 +221,9 @@ public final class Legacy0910Translator {
         out.writeFloatLE(yaw);
         out.writeFloatLE(bodyYaw);
         out.writeByte((teleport & 0x80) != 0 ? 1 : 0);
-        out.writeBoolean((teleport & 0x01) != 0);
+        // 0.9/0.10 no envian onGround; marcar suelo evita que Nukkit aplique
+        // gravedad y devuelva un teleport de correccion cada tick.
+        out.writeBoolean(true);
         out.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, 0L);
         return InboundResult.forward(out.toByteArray());
     }
@@ -686,7 +689,7 @@ public final class Legacy0910Translator {
         out.writeFloatBE(yaw);
         out.writeFloatBE(pitch);
         out.writeFloatBE(headYaw);
-        out.writeByte(mode == 1 || mode == 2 ? 0x80 : (onGround ? 0x01 : 0x00));
+        out.writeByte(mode == 1 || mode == 2 ? 0x80 : 0x00);
         return out.toByteArray();
     }
 
