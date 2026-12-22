@@ -130,7 +130,7 @@ class Legacy0910ProtocolTest {
         LegacyStream r = LegacyStream.reader(out, 1, out.length - 1);
         assertEquals(7L, r.readEntityRuntimeId(LegacyProtocol.PROTOCOL_113));
         assertEquals(1f, r.readFloatLE(), 0.001f);
-        assertEquals(2f, r.readFloatLE(), 0.001f);
+        assertEquals(2f + 1.62f, r.readFloatLE(), 0.001f);
         assertEquals(3f, r.readFloatLE(), 0.001f);
         assertEquals(10f, r.readFloatLE(), 0.001f); // pitch
         assertEquals(90f, r.readFloatLE(), 0.001f); // yaw

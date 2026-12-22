@@ -344,6 +344,7 @@ public final class PacketTranslator {
         }
 
         byte[] translatedPayload = switch (v113Id) {
+            case 0x02 -> translatePlayStatusOutbound(payload, target);
             case 0x05 -> translateDisconnectOutbound(payload, target);
             case 0x06 -> translateResourcePacksInfoOutbound(payload, target);
             case 0x07 -> translateResourcePackStackOutbound(payload, target);
@@ -1438,6 +1439,17 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+
+    private static byte[] translatePlayStatusOutbound(byte[] payload, LegacyProtocol dst) {
+        if (dst.getProtocol() != 27) {
+            return payload;
+        }
+        int status = payload.length > 0 ? (payload[0] & 0xFF) : 0;
+        LegacyStream out = LegacyStream.writer(4);
+        out.writeIntBE(status);
+        return out.toByteArray();
+    }
+
     private static byte[] translateDisconnectOutbound(byte[] payload, LegacyProtocol dst) {
         if (!dst.isBefore90()) {
             return payload;
@@ -1501,6 +1513,43 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(payload.length + 8);
         int type = in.readByte();
+        if (dst.getProtocol() == 27) {
+            switch (type) {
+                case 1 -> {
+                    out.writeByte(1);
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                }
+                case 2 -> {
+                    out.writeByte(2);
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                    int count = Math.min(255, in.readUnsignedVarInt());
+                    out.writeByte(count);
+                    for (int i = 0; i < count && in.remaining() > 0; i++) {
+                        out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                    }
+                }
+                case 3, 4 -> {
+                    out.writeByte(3);
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                }
+                case 5 -> {
+                    out.writeByte(4);
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                }
+                case 6, 7, 8 -> {
+                    String first = in.readString(LegacyProtocol.PROTOCOL_113);
+                    String message = type == 6 ? first : in.readString(LegacyProtocol.PROTOCOL_113);
+                    out.writeByte(0);
+                    out.writeString(dst, message);
+                }
+                default -> {
+                    out.writeByte(0);
+                    out.writeString(dst, in.readString(LegacyProtocol.PROTOCOL_113));
+                }
+            }
+            return out.toByteArray();
+        }
         if (dst.isBefore80()) {
             // 0.14.x: TYPE_RAW=0, CHAT=1, TRANSLATION=2, POPUP=3 (source+msg), TIP->POPUP(3), SYSTEM=5
             switch (type) {
