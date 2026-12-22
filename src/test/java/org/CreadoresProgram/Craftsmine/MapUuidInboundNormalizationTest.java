@@ -143,7 +143,7 @@ class MapUuidInboundNormalizationTest {
     // ------------------------------------------------------------------
 
     @Test
-    void mobEquipmentInbound014KeepsEraMapUuidVerbatim() throws Exception {
+    void mobEquipmentInbound014NormalizesEraMapUuidToLong() throws Exception {
         // pid legacy 0xA7 (MOB_EQUIPMENT en V0_14) + eid 8B LongBE + slot era + invSlot + hotbarSlot
         byte[] eraNbt = eraNbtWithStringMapUuid(31337L, false);
         LegacyStream w = LegacyStream.writer(64);
@@ -172,14 +172,14 @@ class MapUuidInboundNormalizationTest {
         core.readUnsignedVarInt(); // aux
         int nbtLen = core.readShortLE();
         byte[] coreNbt = Arrays.copyOfRange(canonical, core.position(), core.position() + nbtLen);
-        assertArrayEquals(eraNbt, coreNbt, "el eco de MobEquipment debe llevar el NBT VERBATIM (sin cura)");
         CompoundTag parsed = NBTIO.read(coreNbt, LE, false);
-        assertTrue(parsed.get("map_uuid") instanceof StringTag);
-        assertEquals("31337", ((StringTag) parsed.get("map_uuid")).data);
+        assertTrue(parsed.get("map_uuid") instanceof LongTag,
+                "41-70: map_uuid StringTag de la era debe normalizarse a LongTag antes del nucleo v113");
+        assertEquals(31337L, parsed.getLong("map_uuid"));
     }
 
     @Test
-    void mobArmorInbound014KeepsEraMapUuidVerbatim() throws Exception {
+    void mobArmorInbound014NormalizesEraMapUuidToLong() throws Exception {
         // pid legacy 0xA8 (MOB_ARMOR_EQUIPMENT en V0_14) + eid 8B LongBE + slot 0 (mapa era) + 3 slots vacios
         byte[] eraNbt = eraNbtWithStringMapUuid(4711L, false);
         LegacyStream w = LegacyStream.writer(64);
@@ -209,10 +209,10 @@ class MapUuidInboundNormalizationTest {
         core.readUnsignedVarInt(); // aux
         int nbtLen = core.readShortLE();
         byte[] coreNbt = Arrays.copyOfRange(canonical, core.position(), core.position() + nbtLen);
-        assertArrayEquals(eraNbt, coreNbt, "el eco de MobArmor debe llevar el NBT VERBATIM (sin cura)");
         CompoundTag parsed = NBTIO.read(coreNbt, LE, false);
-        assertTrue(parsed.get("map_uuid") instanceof StringTag);
-        assertEquals("4711", ((StringTag) parsed.get("map_uuid")).data);
+        assertTrue(parsed.get("map_uuid") instanceof LongTag,
+                "41-70: map_uuid StringTag de la era debe normalizarse a LongTag antes del nucleo v113");
+        assertEquals(4711L, parsed.getLong("map_uuid"));
     }
 
     @Test

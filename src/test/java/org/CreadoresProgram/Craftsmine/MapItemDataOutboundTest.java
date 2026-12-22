@@ -63,18 +63,19 @@ class MapItemDataOutboundTest {
         return res;
     }
 
-    /** Paquete tipico del nucleo (ItemMap.trySendImage): solo textura 128x128 + 3 colores toABGR. */
+    /** Paquete de textura minimo: 2x2 con sus 4 colores toABGR (el cliente 0.14 lee w*h). */
     private byte[] textureOnlyV113() {
         V113Map p = new V113Map(0x1234L, 0x02);
         p.w.writeByte(0); // scale (bc 883-891: presente con update&0x0E)
-        p.w.writeVarInt(128); // width
-        p.w.writeVarInt(128); // height
+        p.w.writeVarInt(2); // width
+        p.w.writeVarInt(2); // height
         p.w.writeVarInt(0); // offsetX
         p.w.writeVarInt(0); // offsetZ
-        // SIN count de colores (solo >=137): los 3 colores van seguidos hasta el fin del paquete
+        // SIN count de colores (solo >=137): 4 colores van seguidos hasta el fin del paquete
         p.w.writeUnsignedVarInt((int) 0xFF0000FFL); // toABGR de alpha=FF, azul
         p.w.writeUnsignedVarInt(0x7F408010); // toABGR arbitrario
         p.w.writeUnsignedVarInt(1);
+        p.w.writeUnsignedVarInt(0x11223344);
         return p.packet();
     }
 
@@ -92,14 +93,15 @@ class MapItemDataOutboundTest {
             assertEquals(0x1234L, r.readLongBE(), dst.name() + " mapId LongBE");
             assertEquals(0x02, r.readIntBE(), dst.name() + " update IntBE");
             assertEquals(0, r.readByte(), dst.name() + " scale");
-            assertEquals(128, r.readIntBE(), dst.name() + " width");
-            assertEquals(128, r.readIntBE(), dst.name() + " height");
+            assertEquals(2, r.readIntBE(), dst.name() + " width");
+            assertEquals(2, r.readIntBE(), dst.name() + " height");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetX");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetZ");
             // 0.14.3: LInt ABGR sin conversion (write 0x0045A861 vuelca el valor guardado)
             assertEquals((int) 0xFF0000FFL, r.readIntLE(), dst.name() + " color0");
             assertEquals(0x7F408010, r.readIntLE(), dst.name() + " color1");
             assertEquals(1, r.readIntLE(), dst.name() + " color2");
+            assertEquals(0x11223344, r.readIntLE(), dst.name() + " color3");
             assertEquals(0, r.remaining(), dst.name() + " sin bytes extra");
         }
         // 81-84 (0.15.x, MySoft/Multiversion-014): RGBA crudo (sin cambios)
@@ -110,17 +112,19 @@ class MapItemDataOutboundTest {
             assertEquals(0x1234L, r.readLongBE(), dst.name() + " mapId LongBE");
             assertEquals(0x02, r.readIntBE(), dst.name() + " update IntBE");
             assertEquals(0, r.readByte(), dst.name() + " scale");
-            assertEquals(128, r.readIntBE(), dst.name() + " width");
-            assertEquals(128, r.readIntBE(), dst.name() + " height");
+            assertEquals(2, r.readIntBE(), dst.name() + " width");
+            assertEquals(2, r.readIntBE(), dst.name() + " height");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetX");
             assertEquals(0, r.readIntBE(), dst.name() + " offsetZ");
             // LInt(ABGR) = bytes R,G,B,A en ese orden (RGBA crudo p84 L67-76)
             int c0 = r.readIntLE();
             int c1 = r.readIntLE();
             int c2 = r.readIntLE();
+            int c3 = r.readIntLE();
             assertEquals((int) 0xFF0000FFL, c0, dst.name() + " color0");
             assertEquals(0x7F408010, c1, dst.name() + " color1");
             assertEquals(1, c2, dst.name() + " color2");
+            assertEquals(0x11223344, c3, dst.name() + " color3");
             assertEquals(0, r.remaining(), dst.name() + " sin bytes extra");
         }
     }
@@ -141,13 +145,14 @@ class MapItemDataOutboundTest {
             assertEquals(0x02, r.readUnsignedVarInt(), dst.name() + " update uVarInt");
             // Sin dimensionId y sin count: escala inmediatamente tras el update
             assertEquals(0, r.readByte(), dst.name() + " scale");
-            assertEquals(128, r.readVarInt(), dst.name() + " width");
-            assertEquals(128, r.readVarInt(), dst.name() + " height");
+            assertEquals(2, r.readVarInt(), dst.name() + " width");
+            assertEquals(2, r.readVarInt(), dst.name() + " height");
             assertEquals(0, r.readVarInt(), dst.name() + " offsetX");
             assertEquals(0, r.readVarInt(), dst.name() + " offsetZ");
             assertEquals(0xFF0000FFL, r.readUnsignedVarInt() & 0xFFFFFFFFL, dst.name() + " color0");
             assertEquals(0x7F408010, r.readUnsignedVarInt(), dst.name() + " color1");
             assertEquals(1, r.readUnsignedVarInt(), dst.name() + " color2");
+            assertEquals(0x11223344, r.readUnsignedVarInt(), dst.name() + " color3");
             assertEquals(0, r.remaining(), dst.name() + " sin bytes extra");
         }
     }
@@ -181,8 +186,9 @@ class MapItemDataOutboundTest {
         p.w.writeVarInt(1); // h
         p.w.writeVarInt(3); // offsetX
         p.w.writeVarInt(4); // offsetZ
-        // SIN count de colores (solo >=137): los colores van seguidos hasta el fin del paquete
+        // SIN count de colores (solo >=137): w*h = 2 colores van seguidos hasta el fin del paquete
         p.w.writeUnsignedVarInt(7);
+        p.w.writeUnsignedVarInt(8);
         byte[] v113 = p.packet();
 
         // --- 70 (0.14.3 real): bit 0x08 + lista de ids de era, halfword BE 2B, sin color por
@@ -208,7 +214,8 @@ class MapItemDataOutboundTest {
         assertEquals(3, r.readIntBE(), "xOff");
         assertEquals(4, r.readIntBE(), "yOff");
         // 0.14.3: LInt ABGR en bruto (v113 color 7 ABGR -> 7 sin conversion)
-        assertEquals(7, r.readIntLE(), "color");
+        assertEquals(7, r.readIntLE(), "color0");
+        assertEquals(8, r.readIntLE(), "color1");
         assertEquals(0, r.remaining(), "sin bytes extra (sin color de decoracion en la era)");
 
         // --- 90-112: eids conservados, trackedObjects descartados, decoracion VarInt packed + String
@@ -233,7 +240,8 @@ class MapItemDataOutboundTest {
         assertEquals(1, r2.readVarInt(), "h");
         assertEquals(3, r2.readVarInt(), "xOff");
         assertEquals(4, r2.readVarInt(), "yOff");
-        assertEquals(7, r2.readUnsignedVarInt(), "color uVarInt");
+        assertEquals(7, r2.readUnsignedVarInt(), "color0 uVarInt");
+        assertEquals(8, r2.readUnsignedVarInt(), "color1 uVarInt");
         assertEquals(0, r2.remaining(), "sin bytes extra");
     }
 
@@ -277,6 +285,46 @@ class MapItemDataOutboundTest {
         assertEquals(11L, r2.readVarLong(), "eid");
         // 90-112 (<140) no lleva escala con update solo-eids (MySoft L105-112)
         assertEquals(0, r2.remaining(), "sin escala con solo 0x08");
+    }
+
+    /** 0.14.3 lee exactamente w*h colores: el traductor rellena con 0 si faltan y recorta si sobran. */
+    @Test
+    void textureColorCountIsAdjustedToWidthTimesHeightOn014() {
+        V113Map shortPixels = new V113Map(7L, 0x02);
+        shortPixels.w.writeByte(0);
+        shortPixels.w.writeVarInt(2);
+        shortPixels.w.writeVarInt(2);
+        shortPixels.w.writeVarInt(0);
+        shortPixels.w.writeVarInt(0);
+        shortPixels.w.writeUnsignedVarInt(0x11);
+        PacketTranslator.OutboundResult padded = translate(shortPixels.packet(), LegacyProtocol.PROTOCOL_70);
+        LegacyStream r = LegacyStream.reader(padded.legacyPacket());
+        r.readByte(); r.readLongBE(); r.readIntBE(); r.readByte();
+        assertEquals(2, r.readIntBE());
+        assertEquals(2, r.readIntBE());
+        r.readIntBE(); r.readIntBE();
+        assertEquals(0x11, r.readIntLE());
+        assertEquals(0, r.readIntLE(), "relleno 0");
+        assertEquals(0, r.readIntLE(), "relleno 0");
+        assertEquals(0, r.readIntLE(), "relleno 0");
+        assertEquals(0, r.remaining(), "sin bytes extra");
+
+        V113Map excessPixels = new V113Map(7L, 0x02);
+        excessPixels.w.writeByte(0);
+        excessPixels.w.writeVarInt(1);
+        excessPixels.w.writeVarInt(1);
+        excessPixels.w.writeVarInt(0);
+        excessPixels.w.writeVarInt(0);
+        excessPixels.w.writeUnsignedVarInt(0x22);
+        excessPixels.w.writeUnsignedVarInt(0x33);
+        PacketTranslator.OutboundResult trimmed = translate(excessPixels.packet(), LegacyProtocol.PROTOCOL_70);
+        LegacyStream r2 = LegacyStream.reader(trimmed.legacyPacket());
+        r2.readByte(); r2.readLongBE(); r2.readIntBE(); r2.readByte();
+        assertEquals(1, r2.readIntBE());
+        assertEquals(1, r2.readIntBE());
+        r2.readIntBE(); r2.readIntBE();
+        assertEquals(0x22, r2.readIntLE());
+        assertEquals(0, r2.remaining(), "el color sobrante no debe desalinear el batch");
     }
 
     /** 113 nunca se traduce: el paquete debe reenviarse byte-identico (guard explicito). */

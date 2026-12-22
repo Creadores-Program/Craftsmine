@@ -684,7 +684,7 @@ public final class PacketTranslator {
         } else {
             slot = src.isBefore90() ? in.readIntBE() : in.readVarInt();
         }
-        LegacyStream.LegacySlot item = in.readSlot(src);
+        LegacyStream.LegacySlot item = normalizeInboundMapSlot(in.readSlot(src), src);
 
         out.writeBlockPosition(LegacyProtocol.PROTOCOL_113, bp[0], bp[1], bp[2]);
         out.writeUnsignedVarInt(blockId);
@@ -945,11 +945,32 @@ public final class PacketTranslator {
         return out.toByteArray();
     }
 
+    /**
+     * Familia 0.14.x (41-70): el cliente manda map_uuid StringTag decimal (MapItem::getMapId
+     * 0x00666fd0 lee getString + parseo decimal; MapItem::setItemInstanceInfo 0x00667c20 escribe
+     * putString), pero el nucleo v113 lo espera como LongTag. Se normaliza solo el NBT de mapas
+     * inbound de 41-70 antes de reenviarlo al nucleo; otros rangos no se tocan.
+     */
+    private static boolean is014MapInbound(LegacyProtocol src) {
+        return src != null && src.getProtocol() >= 41 && src.getProtocol() <= 70;
+    }
+
+    private static LegacyStream.LegacySlot normalizeInboundMapSlot(LegacyStream.LegacySlot slot, LegacyProtocol src) {
+        if (!is014MapInbound(src) || slot == null || slot.id() != 358
+                || slot.nbt() == null || slot.nbt().length == 0) {
+            return slot;
+        }
+        byte[] fixed = LegacyNbtConverter.normalizeMapUuidToLong(slot.nbt());
+        return fixed == slot.nbt() ? slot
+                : new LegacyStream.LegacySlot(slot.id(), slot.meta(), slot.count(), fixed,
+                        slot.canPlaceOn(), slot.canDestroy());
+    }
+
     private static byte[] translateDropItemInbound(byte[] payload, LegacyProtocol src) {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(32);
         int type = in.readByte();
-        LegacyStream.LegacySlot item = in.readSlot(src);
+        LegacyStream.LegacySlot item = normalizeInboundMapSlot(in.readSlot(src), src);
         out.writeByte(type);
         out.writeSlot(LegacyProtocol.PROTOCOL_113, item);
         return out.toByteArray();
@@ -1061,6 +1082,9 @@ public final class PacketTranslator {
             slotNbt = nbtLen > 0
                     ? Arrays.copyOfRange(payload, nbtOff, nbtOff + nbtLen)
                     : new byte[0];
+            if (is014MapInbound(src) && id == 358 && slotNbt.length > 0) {
+                slotNbt = LegacyNbtConverter.normalizeMapUuidToLong(slotNbt);
+            }
             slotSize = unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + slotNbt.length;
         }
 
@@ -1093,7 +1117,7 @@ public final class PacketTranslator {
         LegacyStream in = LegacyStream.reader(payload);
         LegacyStream out = LegacyStream.writer(32);
         long eid = in.readEntityRuntimeId(src);
-        LegacyStream.LegacySlot item = in.readSlot(src);
+        LegacyStream.LegacySlot item = normalizeInboundMapSlot(in.readSlot(src), src);
         int invSlot = in.readByte();
         int hotbarSlot = in.readByte();
         int windowId = src.isBefore90() ? 0 : in.readByte();
@@ -1189,6 +1213,20 @@ public final class PacketTranslator {
             }
         }
 
+        // NBT hacia el nucleo: 41-70 normaliza map_uuid StringTag->LongTag (el cliente 0.14
+        // manda StringTag y el nucleo v113 lee LongTag); 80-112 viaja verbatim y el core lo
+        // resuelve en ItemMap.setCompoundTag -> normalizeMapId.
+        byte[][] slotNbts = new byte[4][];
+        for (int i = 0; i < 4; i++) {
+            slotNbts[i] = nbtLens[i] > 0
+                    ? Arrays.copyOfRange(payload, nbtOffs[i], nbtOffs[i] + nbtLens[i])
+                    : new byte[0];
+            if (is014MapInbound(src) && slotIds[i] == 358 && slotNbts[i].length > 0) {
+                slotNbts[i] = LegacyNbtConverter.normalizeMapUuidToLong(slotNbts[i]);
+                nbtLens[i] = slotNbts[i].length;
+            }
+        }
+
         int totalLen = 1 + unsignedVarLongSize(eid);
         for (int i = 0; i < 4; i++) {
             if (slotIds[i] <= 0) {
@@ -1200,16 +1238,6 @@ public final class PacketTranslator {
                 int zigAux = (aux << 1) ^ (aux >> 31);
                 totalLen += unsignedVarIntSize(zigId) + unsignedVarIntSize(zigAux) + 4 + nbtLens[i];
             }
-        }
-
-        // NBT crudo verbatim hacia el nucleo: map_uuid StringTag de la era (41-112) se resuelve
-        // en el propio nucleo v113 al reconstituir el ItemMap (Nukkit-MOT
-        // ItemMap.setCompoundTag -> normalizeMapId), ya sin ClassCastException.
-        byte[][] slotNbts = new byte[4][];
-        for (int i = 0; i < 4; i++) {
-            slotNbts[i] = nbtLens[i] > 0
-                    ? Arrays.copyOfRange(payload, nbtOffs[i], nbtOffs[i] + nbtLens[i])
-                    : new byte[0];
         }
         byte[] out = new byte[totalLen];
         int p = 0;
@@ -1245,7 +1273,7 @@ public final class PacketTranslator {
         long eid = in.readEntityRuntimeId(src);
         out.writeEntityRuntimeId(LegacyProtocol.PROTOCOL_113, eid);
         for (int i = 0; i < 4; i++) {
-            out.writeSlot(LegacyProtocol.PROTOCOL_113, in.readSlot(src));
+            out.writeSlot(LegacyProtocol.PROTOCOL_113, normalizeInboundMapSlot(in.readSlot(src), src));
         }
         return out.toByteArray();
     }
@@ -1265,7 +1293,7 @@ public final class PacketTranslator {
         int windowId = in.readByte();
         int slot = src.isBefore90() ? (short) in.readShortBE() : in.readVarInt();
         int hotbar = src.isBefore90() ? (short) in.readShortBE() : in.readVarInt();
-        LegacyStream.LegacySlot item = in.readSlot(src);
+        LegacyStream.LegacySlot item = normalizeInboundMapSlot(in.readSlot(src), src);
         int selectSlot = src.getProtocol() >= 92 ? in.readByte() : 0;
 
         out.writeByte(windowId);
@@ -1288,12 +1316,12 @@ public final class PacketTranslator {
         out.writeUUID(uuid);
         out.writeUnsignedVarInt(inCount);
         for (int i = 0; i < inCount && in.remaining() > 0; i++) {
-            out.writeSlot(LegacyProtocol.PROTOCOL_113, in.readSlot(src));
+            out.writeSlot(LegacyProtocol.PROTOCOL_113, normalizeInboundMapSlot(in.readSlot(src), src));
         }
         int outCount = in.remaining() > 0 ? (src.isBefore90() ? in.readIntBE() : in.readUnsignedVarInt()) : 0;
         out.writeUnsignedVarInt(outCount);
         for (int i = 0; i < outCount && in.remaining() > 0; i++) {
-            out.writeSlot(LegacyProtocol.PROTOCOL_113, in.readSlot(src));
+            out.writeSlot(LegacyProtocol.PROTOCOL_113, normalizeInboundMapSlot(in.readSlot(src), src));
         }
         return out.toByteArray();
     }
@@ -3814,9 +3842,20 @@ public final class PacketTranslator {
                 out.writeVarInt(yOff);
             }
             // Sin count en el wire v113 (MOT solo lo escribe con protocol >= 137): tras los offsets,
-            // el resto del payload ES el arreglo de colores (w*h uVarInt toABGR) -> consumirlos todos.
+            // el resto del payload ES el arreglo de colores (w*h uVarInt toABGR). El cliente 0.14.3
+            // (ClientboundMapItemDataPacket::read @ 0x005681a0) NO lee un count: dimensiona el
+            // vector a w*h y hace ReadBits(w*h*32) sobre el batch. Si el arreglo trae menos de
+            // w*h colores el cliente consume bytes del sub-paquete siguiente (desincroniza el batch
+            // y crashea); si trae de mas, sobran bytes que tambien rompen el siguiente sub-paquete.
+            // Por eso se emite EXACTAMENTE w*h colores: se rellena con 0 y se recorta el exceso.
+            long expectedLong = (long) w * (long) h;
+            int expectedColors = (expectedLong > 0 && expectedLong <= 128L * 128L) ? (int) expectedLong : -1;
+            int writtenColors = 0;
             while (in.remaining() > 0) {
                 int color = in.readUnsignedVarInt(); // ABGR (Nukkit-MOT Utils.toABGR)
+                if (expectedColors > 0 && writtenColors >= expectedColors) {
+                    continue; // exceso: consumir sin emitir para no desalinear el batch 0.14
+                }
                 if (before80) {
                     // 0.14.3: LInt ABGR en bruto, IDENTICO al 0.15.x (Multiversion-014 legacy p84
                     // L67-76: "LInt(ABGR) = bytes R,G,B,A = RGBA crudo"). MapInstance::updateTexture
@@ -3831,6 +3870,17 @@ public final class PacketTranslator {
                     out.writeIntLE(color); // LInt ABGR = bytes R,G,B,A
                 } else {
                     out.writeUnsignedVarInt(color);
+                }
+                writtenColors++;
+            }
+            if (expectedColors > 0) {
+                while (writtenColors < expectedColors) {
+                    if (before90) {
+                        out.writeIntLE(0);
+                    } else {
+                        out.writeUnsignedVarInt(0);
+                    }
+                    writtenColors++;
                 }
             }
         }
