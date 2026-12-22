@@ -19,6 +19,8 @@
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <nukkit.version>MOT-SNAPSHOT</nukkit.version>
         <junit.version>5.11.4</junit.version>
+        <!-- Versión de ProGuard usada para el artefacto -min (proguard-base) -->
+        <proguard.version>7.7.0</proguard.version>
     </properties>
 
     <repositories>
@@ -112,6 +114,72 @@
                             <Built-By>CraftsmineNKM Maven Pipeline</Built-By>
                         </manifestEntries>
                     </archive>
+                </configuration>
+            </plugin>
+
+            <!-- =================================================================
+                 Doble artefacto: CraftsmineNKM-min.jar (ProGuard)
+                 =================================================================
+                 Corre en la fase <package>, DESPUES de que maven-jar-plugin
+                 produce target/CraftsmineNKM.jar. Ese .jar original se lee como
+                 <injar> y NUNCA se modifica ni se elimina; la salida se escribe
+                 en target/CraftsmineNKM-min.jar. Las reglas de conservacion de
+                 API/compatibilidad viven en proguard.pro (raiz del proyecto).
+                 ================================================================= -->
+            <plugin>
+                <groupId>com.github.wvengen</groupId>
+                <artifactId>proguard-maven-plugin</artifactId>
+                <version>2.7.0</version>
+                <executions>
+                    <execution>
+                        <id>make-min-artifact</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>proguard</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <!-- Lee el .jar original ya construido por maven-jar-plugin -->
+                    <injar>${project.build.finalName}.jar</injar>
+                    <!-- Escribe el artefacto secundario con sufijo -min -->
+                    <outjar>${project.build.finalName}-min.jar</outjar>
+                    <!-- -min.jar NO sustituye al original en el repositorio ni
+                         en install/deploy: se queda como fichero de target/ -->
+                    <attach>false</attach>
+                    <!-- Reglas de keep/atributos/dontwarn: proguard.pro -->
+                    <proguardInclude>${project.basedir}/proguard.pro</proguardInclude>
+                    <!-- Dependencias provided/compile (Nukkit-MOT, netty, RakNet,
+                         slf4j) entran como -libraryjars, nunca dentro del -min.jar -->
+                    <includeDependency>true</includeDependency>
+                    <exclusions>
+                        <exclusion>
+                            <groupId>org.junit.jupiter</groupId>
+                            <artifactId>junit-jupiter</artifactId>
+                        </exclusion>
+                        <exclusion>
+                            <groupId>org.junit.platform</groupId>
+                            <artifactId>junit-platform-launcher</artifactId>
+                        </exclusion>
+                    </exclusions>
+                    <!-- Java Platform Module System: el JDK del build aporta
+                         java.base como libraryjar (jmods en JAVA_HOME).
+                         java.base.jmod contiene jrt-fs.jar (lib/) que duplica
+                         clases jdk.internal.jrtfs ya presentes en classes/;
+                         el ruido resultante se silencia con -dontnote acotado
+                         en proguard.pro (ProGuard 7.7 no soporta filtros
+                         dentro de .jmod). -->
+                    <libs>
+                        <lib>${java.home}/jmods/java.base.jmod</lib>
+                    </libs>
+                    <!-- mapping de ofuscacion junto al resto de salidas.
+                         OJO: mappingFileName se resuelve RELATIVO a
+                         outputDirectory, por eso aqui va solo el nombre. -->
+                    <mappingFileName>proguard_map.txt</mappingFileName>
+                    <outputDirectory>${project.build.directory}</outputDirectory>
+                    <!-- ProGuard core que invoca el plugin -->
+                    <proguardVersion>${proguard.version}</proguardVersion>
+                    <obfuscate>true</obfuscate>
                 </configuration>
             </plugin>
         </plugins>
