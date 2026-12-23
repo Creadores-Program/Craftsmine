@@ -3,9 +3,9 @@
 ![Java](https://img.shields.io/badge/java-%23ED8B00.svg?style=for-the-badge&logo=openjdk&logoColor=white)
 ![YAML](https://img.shields.io/badge/yaml-%23ffffff.svg?style=for-the-badge&logo=yaml&logoColor=151515)
 
-Extends the compatibility of [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) to Minecraft Pocket 0.9.x-1.1.x (protocols 17-113), including the 0.9/0.10 wire format ported from [NostalgiaCore 0.9-0.10](https://github.com/oldminecraftcommunity/NostalgiaCore-0.9-0.10)
+Extends the compatibility of [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) to Minecraft Pocket 0.9.x-1.1.x (protocols 17-113)
 
-Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) a Minecraft Pocket 0.9.x-1.1.x (protocolos 17-113), incluido el formato 0.9/0.10 portado de [NostalgiaCore 0.9-0.10](https://github.com/oldminecraftcommunity/NostalgiaCore-0.9-0.10)
+Extiende la compatibilidad de [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) a Minecraft Pocket 0.9.x-1.1.x (protocolos 17-113)
 
 ## Selecciona tu Idioma/Select your language:
   - [Español](./Espa%C3%B1ol/LEAME.md)
@@ -41,7 +41,6 @@ Mantén los PR enfocados, prueba las versiones afectadas e indica en qué versio
 [![Contributors](https://contrib.rocks/image?repo=Creadores-Program/Craftsmine)](https://github.com/Creadores-Program/Craftsmine/graphs/contributors)
 
 # Credits/Créditos
-- **[NostalgiaCore 0.9-0.10](https://github.com/oldminecraftcommunity/NostalgiaCore-0.9-0.10)** — Referencia de protocolos MCPE 0.9.x/0.10.x / MCPE 0.9.x/0.10.x protocol reference
 - **[Nukkit-MOT-Retro](https://github.com/iOSArchiveMC/Nukkit-MOT-Retro)** — Referencia de protocolos MCPE 0.11.x+ / MCPE 0.11.x+ protocol reference
 - [Dr1xyDev/MySoft-0.15.x-1.21.x](https://github.com/Dr1xyDev/MySoft-0.15.x-1.21.x) — Referencia de protocolos y compatibilidad MCPE / MCPE protocol & compatibility reference
 - [Google IA Studio](https://aistudio.google.com/apps) — Entorno de experimentación y pruebas / Experimentation & testing environment
