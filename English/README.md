@@ -23,7 +23,7 @@ Originally conceived as a standalone proxy (**Barrel CraftsMine**), the project 
 
 | Protocol | MCPE Version | RakNet | Translation Strategy |
 |----------|--------------|--------|----------------------|
-| `17 - 26` | `0.9.0` – `0.10.5` | `v5` | 0.9/0.10 wire format ported from **[NostalgiaCore 0.9-0.10](https://github.com/oldminecraftcommunity/NostalgiaCore-0.9-0.10)**, era-classic packet IDs and serialization |
+| `17 - 26` | `0.9.0` – `0.10.5` | `v5` | 0.9/0.10 wire format ported from **[Nukkit-MOT-Retro](https://github.com/iOSArchiveMC/Nukkit-MOT-Retro)**, era-classic packet IDs and serialization |
 | `27` | `0.11.0` | `v5` | Legacy `ProtocolInfo27` IDs (`Login 0x82`, `Batch 0xb1`), 0.11 login layout (int clientId, no UUID/key), raw frames without `0x8e` |
 | `28 - 34` | `0.12.0` – `0.12.3` | `v6` | 0.12 login/skin layout (long clientId + UUID + slim skin), base-0x8f IDs, batch `0x92` with raw or int32BE sub-packets |
 | `37 - 39` | `0.13.0` – `0.13.2` | `v6` | 0.13 login/skin model string, 0.13 `PlayerList` skin formats, length-prefixed sub-packets, pre-0.14 `StartGame`/`UseItem`/slot NBT |
