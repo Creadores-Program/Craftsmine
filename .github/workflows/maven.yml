@@ -53,6 +53,54 @@ jobs:
             target/CraftsmineNKM.jar
             target/CraftsmineNKM-min.jar
 
+      - name: Publish Release to GitLab
+        if: github.event_name == 'release' && env.GITLAB_TOKEN != ''
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_PROJECT_PATH: ${{ vars.GITLAB_PROJECT_PATH }} # ej: creadores-program/craftsmine
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+        run: |
+          set -euo pipefail
+          PROJECT_ID=$(node -e "console.log(encodeURIComponent(process.env.GITLAB_PROJECT_PATH))")
+          API="https://gitlab.com/api/v4/projects/${PROJECT_ID}"
+          PKG_BASE="${API}/packages/generic/craftsmine/${TAG}"
+
+          cd target
+          sha256sum CraftsmineNKM.jar CraftsmineNKM-min.jar > SHA256SUMS
+
+          for file in CraftsmineNKM.jar CraftsmineNKM-min.jar SHA256SUMS; do
+            curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --upload-file "$file" \
+              "${PKG_BASE}/${file}"
+          done
+
+          PAYLOAD=$(jq -n \
+            --arg name "${RELEASE_NAME:-$TAG}" \
+            --arg tag "$TAG" \
+            --arg desc "Mirrored release from GitHub (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG})" \
+            --arg url1 "${PKG_BASE}/CraftsmineNKM.jar" \
+            --arg url2 "${PKG_BASE}/CraftsmineNKM-min.jar" \
+            --arg url3 "${PKG_BASE}/SHA256SUMS" \
+            '{name: $name, tag_name: $tag, description: $desc, assets: {links: [
+              {name: "CraftsmineNKM.jar", url: $url1, link_type: "package"},
+              {name: "CraftsmineNKM-min.jar", url: $url2, link_type: "package"},
+              {name: "SHA256SUMS", url: $url3, link_type: "other"}
+            ]}}')
+
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "${API}/releases/${TAG}")
+          if [ "$STATUS" = "200" ]; then
+            curl --fail -X PUT --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --header "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "${API}/releases/${TAG}"
+          else
+            curl --fail -X POST --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --header "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "${API}/releases"
+          fi
+
   publish-snapshot:
     needs: build
     if: github.event_name == 'push' && github.repository == 'Creadores-Program/Craftsmine' && github.ref == 'refs/heads/main'
@@ -105,3 +153,63 @@ jobs:
           fi
 
           gh release upload "$TAG" dist/*.jar dist/SHA256SUMS --clobber
+
+      - name: Publish rolling snapshot to GitLab
+        if: env.GITLAB_TOKEN != ''
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          GITLAB_PROJECT_PATH: ${{ vars.GITLAB_PROJECT_PATH }} # ej: creadores-program/craftsmine
+          TAG: snapshot
+          BUILD_TIME: ${{ needs.build.outputs.build_time }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA:0:7}"
+          subject="${COMMIT_MESSAGE%%$'\n'*}"
+          PROJECT_ID=$(node -e "console.log(encodeURIComponent(process.env.GITLAB_PROJECT_PATH))")
+          API="https://gitlab.com/api/v4/projects/${PROJECT_ID}"
+          PKG_BASE="${API}/packages/generic/craftsmine/${TAG}"
+
+          for file in CraftsmineNKM.jar CraftsmineNKM-min.jar SHA256SUMS; do
+            curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --upload-file "dist/${file}" \
+              "${PKG_BASE}/${file}"
+          done
+
+          notes=$(printf '%s\n' \
+            "Latest build from main; the assets below are overwritten on every push." \
+            "" \
+            "- Commit: \`$short\`" \
+            "- Built: ${BUILD_TIME:-unknown} (America/Mexico_City)" \
+            "- Subject: $subject" \
+            "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            "" \
+            "- \`CraftsmineNKM.jar\` — latest Craftsmine plugin build for Nukkit-MOT." \
+            "- \`CraftsmineNKM-min.jar\` — minified/optimized ProGuard build for Nukkit-MOT.")
+
+          PAYLOAD=$(jq -n \
+            --arg name "Latest Snapshot (main)" \
+            --arg tag "$TAG" \
+            --arg ref "main" \
+            --arg desc "$notes" \
+            --arg url1 "${PKG_BASE}/CraftsmineNKM.jar" \
+            --arg url2 "${PKG_BASE}/CraftsmineNKM-min.jar" \
+            --arg url3 "${PKG_BASE}/SHA256SUMS" \
+            '{name: $name, tag_name: $tag, ref: $ref, description: $desc, assets: {links: [
+              {name: "CraftsmineNKM.jar", url: $url1, link_type: "package"},
+              {name: "CraftsmineNKM-min.jar", url: $url2, link_type: "package"},
+              {name: "SHA256SUMS", url: $url3, link_type: "other"}
+            ]}}')
+
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" "${API}/releases/${TAG}")
+          if [ "$STATUS" = "200" ]; then
+            curl --fail -X PUT --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --header "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "${API}/releases/${TAG}"
+          else
+            curl --fail -X POST --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+              --header "Content-Type: application/json" \
+              --data "$PAYLOAD" \
+              "${API}/releases"
+          fi
